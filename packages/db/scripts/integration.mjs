@@ -1594,6 +1594,63 @@ await test("presence ignores bots, automation and other sites, and respects the 
   }
 })
 
+/* ------------------------------------------------------ order email retries */
+await test("failed order emails record why, and the hourly job retries recent ones a few times", async () => {
+  const originalFetch = globalThis.fetch
+  const place = async () => {
+    const cartId = await cartWith([[A.variant_id, 1]], { currency: "kes" })
+    const cart = await lib.getCart(db, cartId)
+    const reference = `retry_${cartId}`
+    await lib.recordPendingPayment(db, { cartId, provider: "mpesa", reference, amountMinor: cart.totals.totalMinor, currency: "kes" })
+    await lib.settlePayment(db, { provider: "mpesa", reference, status: "captured" })
+    const placed = await lib.finalizePaidCart(db, { cartId, provider: "mpesa", reference, paidMinor: cart.totals.totalMinor, currency: "kes" })
+    assert.equal(placed.ok, true, JSON.stringify(placed))
+    return placed.orderId
+  }
+  const state = (orderId) => one(`SELECT status, error, attempts FROM order_notification WHERE order_id = ?1 AND event = 'order_placed'`, orderId)
+  const config = { endpoint: "https://example.invalid/emails", token: "test", storeUrl: "https://example.invalid" }
+  try {
+    // The storefront without email credentials: recorded as failed, with the reason.
+    const orderId = await place()
+    assert.equal((await lib.notifyOrder(db, orderId, "order_placed", { storeUrl: "https://example.invalid" })).ok, false)
+    assert.deepEqual({ ...(await state(orderId)) }, { status: "failed", error: "Email provider is not configured.", attempts: 1 })
+
+    // Orders the job must leave alone: too many attempts, too old, cancelled.
+    const exhausted = await place()
+    const old = await place()
+    const cancelled = await place()
+    for (const id of [exhausted, old, cancelled]) await lib.notifyOrder(db, id, "order_placed", {})
+    await db.prepare(`UPDATE order_notification SET attempts = ?2 WHERE order_id = ?1`).bind(exhausted, lib.ORDER_EMAIL_MAX_ATTEMPTS).run()
+    await db.prepare(`UPDATE "order" SET created_at = '2000-01-01T00:00:00.000Z' WHERE id = ?1`).bind(old).run()
+    await db.prepare(`UPDATE "order" SET status = 'cancelled' WHERE id = ?1`).bind(cancelled).run()
+
+    const sentTo = []
+    let failNext = true
+    globalThis.fetch = async (_url, request) => {
+      if (failNext) {
+        failNext = false
+        return new Response("busy", { status: 503 })
+      }
+      sentTo.push(JSON.parse(request.body).subject)
+      return Response.json({ id: "retry-email" })
+    }
+    // First run: the provider is busy, so it fails again with that reason.
+    let result = await lib.retryFailedOrderNotifications(db, config)
+    assert.equal(result.failed >= 1, true)
+    assert.deepEqual({ ...(await state(orderId)) }, { status: "failed", error: "Email provider returned 503.", attempts: 2 })
+    // Next run succeeds, clears the error, and nothing is sent twice after that.
+    result = await lib.retryFailedOrderNotifications(db, config)
+    assert.equal((await state(orderId)).status, "sent")
+    assert.equal((await state(orderId)).error, null)
+    const sentCount = sentTo.length
+    await lib.retryFailedOrderNotifications(db, config)
+    assert.equal(sentTo.length, sentCount)
+    for (const id of [exhausted, old, cancelled]) assert.equal((await state(id)).status, "failed", id)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
 /* ------------------------------------------------------------- throttling */
 await test("the rate limiter counts per key and blocks past the limit", async () => {
   const key = `t_${Date.now()}`

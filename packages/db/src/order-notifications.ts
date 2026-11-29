@@ -11,7 +11,7 @@ export const TAARUF_CARDS_PATH = "/account/cards"
 
 export type OrderNotificationEvent = "order_placed" | "order_completed" | "review_request" | "digital_delivery"
 
-type NotificationConfig = {
+export type NotificationConfig = {
   endpoint?: string
   token?: string
   from?: string
@@ -227,13 +227,47 @@ async function sendOrderNotification(
     }
   }
   await db.batch([
-    db.prepare(`UPDATE order_notification SET status = ?3, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE order_id = ?1 AND event = ?2`)
-      .bind(orderId, event, error ? "failed" : "sent"),
+    db.prepare(`UPDATE order_notification SET status = ?3, error = ?4, attempts = attempts + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE order_id = ?1 AND event = ?2`)
+      .bind(orderId, event, error ? "failed" : "sent", error),
     db.prepare(`INSERT INTO email_log (id, template, recipient, subject, status, error, provider_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`)
       .bind(newId("mail"), event, order.email, subject, error ? "failed" : "sent", error, providerId),
   ])
   if (error) console.error(`Order ${orderId} ${event} notification failed: ${error}`)
   return error ? { ok: false, error } : { ok: true }
+}
+
+/** Failed order emails are retried by the hourly job this many times in all. */
+export const ORDER_EMAIL_MAX_ATTEMPTS = 5
+/** Only for orders this recent: an old confirmation arriving days late helps nobody. */
+export const ORDER_EMAIL_RETRY_HOURS = 72
+
+/**
+ * Retries confirmation and digital-access emails that failed (or were left
+ * mid-send) for recent orders. Safe to run repeatedly: notifyOrder claims each
+ * email before sending and never resends one that went out.
+ */
+export async function retryFailedOrderNotifications(
+  db: D1,
+  config: NotificationConfig,
+  limit = 25
+): Promise<{ sent: number; failed: number }> {
+  const due = await db.prepare(
+    `SELECT n.order_id, n.event FROM order_notification n JOIN "order" o ON o.id = n.order_id
+      WHERE n.event IN ('order_placed', 'digital_delivery')
+        AND (n.status = 'failed' OR (n.status = 'sending' AND n.updated_at < strftime('%Y-%m-%dT%H:%M:%fZ','now', '-5 minutes')))
+        AND n.attempts < ?1
+        AND o.created_at > strftime('%Y-%m-%dT%H:%M:%fZ','now', ?2)
+        AND o.status != 'cancelled'
+      ORDER BY n.updated_at LIMIT ?3`
+  ).bind(ORDER_EMAIL_MAX_ATTEMPTS, `-${ORDER_EMAIL_RETRY_HOURS} hours`, limit).all<{ order_id: string; event: OrderNotificationEvent }>()
+  let sent = 0
+  let failed = 0
+  for (const row of due.results) {
+    const result = await notifyOrder(db, row.order_id, row.event, config)
+    if (result.ok) sent += 1
+    else failed += 1
+  }
+  return { sent, failed }
 }
 
 /** How long after delivery the review request is sent. */
