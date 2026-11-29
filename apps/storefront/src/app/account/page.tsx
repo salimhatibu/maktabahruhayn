@@ -6,7 +6,7 @@ import { orderStatusLabel } from "@/components/order-details"
 import { getCustomer, listOrders, paymentPreference } from "@/lib/auth"
 import { formatMoney } from "@/lib/format"
 import { currentRegion, listShippingCountries } from "@/lib/region-context"
-import { AddressBook, PaymentPreferenceForm, ProfileForm, ResendVerificationForm, type SavedAddress } from "./forms"
+import { AddressBook, ChangePasswordForm, PaymentPreferenceForm, ProfileForm, ResendVerificationForm, type SavedAddress } from "./forms"
 
 export const metadata: Metadata = { title: "My Account", robots: { index: false } }
 
@@ -15,9 +15,11 @@ const SECTIONS = [
   { id: "details", label: "Personal details" },
   { id: "addresses", label: "Addresses" },
   { id: "payment", label: "Payment" },
+  { id: "password", label: "Password" },
 ]
 
-export default async function AccountPage() {
+export default async function AccountPage({ searchParams }: { searchParams: Promise<{ password?: string }> }) {
+  const { password: passwordNotice } = await searchParams
   const customer = await getCustomer().catch(() => null)
   if (!customer) {
     redirect("/account/login?next=/account")
@@ -56,6 +58,12 @@ export default async function AccountPage() {
           </button>
         </form>
       </div>
+
+      {passwordNotice === "reset" ? (
+        <p className="form-success" role="status">
+          Your new password is saved and you&apos;re signed in. Any other devices have been signed out.
+        </p>
+      ) : null}
 
       {customer.email_verified ? null : (
         <section className="panel account-verify" aria-labelledby="verify-title">
@@ -143,6 +151,14 @@ export default async function AccountPage() {
           <PaymentPreferenceForm method={preference.method} mpesaPhone={preference.mpesa_phone} />
         </section>
       </div>
+
+      <section id="password" className="panel account-section">
+        <h2 className="panel-title">Password</h2>
+        <p className="muted">
+          Changing it signs you out on your other devices. Forgotten it? <a href="/account/forgot">Reset it by email</a>.
+        </p>
+        <ChangePasswordForm />
+      </section>
 
       <section id="addresses" className="panel account-section">
         <h2 className="panel-title">Addresses</h2>

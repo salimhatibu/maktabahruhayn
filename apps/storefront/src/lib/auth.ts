@@ -159,6 +159,13 @@ export async function register(input: {
   return created.customerId
 }
 
+/** Starts a session for an account whose ownership was proven another way (a reset link). */
+export async function signInAs(customerId: string) {
+  const database = await db()
+  await pruneSessions(database)
+  await setAuthToken(await createSession(database, customerId))
+}
+
 export async function getCustomer(): Promise<Customer | null> {
   const row = await customerForSession(await db(), await getAuthToken())
   return row ? toCustomer(row) : null

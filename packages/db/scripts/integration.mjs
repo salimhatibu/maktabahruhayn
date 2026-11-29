@@ -1806,6 +1806,116 @@ await test("the Paystack webhook needs a valid signature, verifies with Paystack
   }
 })
 
+/* --------------------------------------------------------- password reset */
+await test("password reset links: hashed, one hour, single use, latest only, three an hour", async () => {
+  const email = `reset_${Date.now()}@x.com`
+  const created = await lib.createCustomer(db, { email, password: "old-password-1" })
+  const id = created.customerId
+  assert.deepEqual(await lib.createPasswordReset(db, `nobody_${Date.now()}@x.com`), { ok: false, reason: "no_account" })
+
+  const first = await lib.createPasswordReset(db, email.toUpperCase(), "iphash")
+  assert.equal(first.ok, true)
+  assert.match(first.token, /^[0-9a-f]{64}$/)
+  assert.equal((await one(`SELECT COUNT(*) AS n FROM password_reset WHERE token_hash = ?1`, first.token)).n, 0, "raw token stored")
+  assert.equal((await one(`SELECT ip_hash FROM password_reset WHERE customer_id = ?1`, id)).ip_hash, "iphash")
+  assert.deepEqual(await lib.checkPasswordResetToken(db, first.token), { ok: true, customerId: id })
+  assert.deepEqual(await lib.checkPasswordResetToken(db, "nope"), { ok: false, reason: "invalid" })
+  assert.deepEqual(await lib.checkPasswordResetToken(db, "0".repeat(64)), { ok: false, reason: "invalid" })
+
+  // A newer link retires the older one.
+  const second = await lib.createPasswordReset(db, email)
+  assert.equal((await lib.checkPasswordResetToken(db, first.token)).ok, false)
+  const third = await lib.createPasswordReset(db, email)
+  assert.deepEqual(await lib.createPasswordReset(db, email), { ok: false, reason: "rate_limited" })
+  assert.equal((await lib.checkPasswordResetToken(db, second.token)).ok, false)
+
+  // Expired links are refused.
+  await db.prepare(`UPDATE password_reset SET expires_at = '2000-01-01T00:00:00.000Z' WHERE customer_id = ?1`).bind(id).run()
+  assert.deepEqual(await lib.checkPasswordResetToken(db, third.token), { ok: false, reason: "expired" })
+  assert.equal((await lib.resetPasswordWithToken(db, third.token, "new-password-1")).reason, "expired")
+
+  // After an hour a fresh link can be asked for, and it works exactly once.
+  await db.prepare(`UPDATE password_reset SET created_at = '2000-01-01T00:00:00.000Z' WHERE customer_id = ?1`).bind(id).run()
+  const live = await lib.createPasswordReset(db, email)
+  assert.equal((await lib.resetPasswordWithToken(db, live.token, "short")).reason, "weak")
+  assert.equal((await lib.checkPasswordResetToken(db, live.token)).ok, true, "a weak password must not use the link up")
+  const [a, b] = await Promise.all([
+    lib.resetPasswordWithToken(db, live.token, "new-password-1"),
+    lib.resetPasswordWithToken(db, live.token, "new-password-2"),
+  ])
+  assert.equal([a, b].filter((r) => r.ok).length, 1, "a link resets once")
+  assert.deepEqual(await lib.checkPasswordResetToken(db, live.token), { ok: false, reason: "used" })
+  const winner = a.ok ? "new-password-1" : "new-password-2"
+  const row = await lib.findCustomerByEmail(db, email)
+  assert.equal(await lib.verifyPassword(winner, row.password_hash), true)
+  assert.equal(await lib.verifyPassword("old-password-1", row.password_hash), false)
+})
+
+await test("resetting a password signs every session out and verifies the address", async () => {
+  const email = `reset_sessions_${Date.now()}@x.com`
+  const { customerId } = await lib.createCustomer(db, { email, password: "old-password-1" })
+  const s1 = await lib.createSession(db, customerId)
+  const s2 = await lib.createSession(db, customerId)
+  assert.ok(await lib.customerForSession(db, s1))
+  const link = await lib.createPasswordReset(db, email)
+  assert.equal((await lib.resetPasswordWithToken(db, link.token, "brand-new-pass")).ok, true)
+  assert.equal(await lib.customerForSession(db, s1), null)
+  assert.equal(await lib.customerForSession(db, s2), null)
+  assert.ok((await one(`SELECT email_verified_at FROM customer WHERE id = ?1`, customerId)).email_verified_at)
+
+  // A link for an address the account no longer has does nothing.
+  const other = await lib.createPasswordReset(db, email)
+  await db.prepare(`UPDATE password_reset SET created_at = '2000-01-01T00:00:00.000Z' WHERE customer_id = ?1`).bind(customerId).run()
+  await db.prepare(`UPDATE customer SET email = ?2 WHERE id = ?1`).bind(customerId, `moved_${Date.now()}@x.com`).run()
+  assert.deepEqual(await lib.checkPasswordResetToken(db, other.token), { ok: false, reason: "invalid" })
+})
+
+await test("changing a password needs the current one and keeps only this session", async () => {
+  const email = `change_${Date.now()}@x.com`
+  const { customerId } = await lib.createCustomer(db, { email, password: "old-password-1" })
+  const mine = await lib.createSession(db, customerId)
+  const elsewhere = await lib.createSession(db, customerId)
+  const link = await lib.createPasswordReset(db, email)
+  assert.equal((await lib.changePassword(db, customerId, { current: "wrong-password", next: "new-password-1", keepSessionToken: mine })).ok, false)
+  assert.equal((await lib.changePassword(db, customerId, { current: "old-password-1", next: "short", keepSessionToken: mine })).ok, false)
+  assert.ok(await lib.customerForSession(db, elsewhere), "a refused change must not sign anyone out")
+  assert.deepEqual(await lib.changePassword(db, customerId, { current: "old-password-1", next: "new-password-1", keepSessionToken: mine }), { ok: true })
+  assert.ok(await lib.customerForSession(db, mine))
+  assert.equal(await lib.customerForSession(db, elsewhere), null)
+  assert.equal((await lib.checkPasswordResetToken(db, link.token)).ok, false, "outstanding reset links stop working")
+  assert.equal(await lib.verifyPassword("new-password-1", (await lib.findCustomerByEmail(db, email)).password_hash), true)
+})
+
+await test("the reset email carries one working link, and unknown addresses send nothing", async () => {
+  const originalFetch = globalThis.fetch
+  const email = `reset_mail_${Date.now()}@x.com`
+  await lib.createCustomer(db, { email, password: "old-password-1", firstName: "Halima" })
+  const config = { endpoint: "https://example.invalid/emails", token: "test", storeUrl: "https://example.invalid" }
+  let sent = 0
+  let token
+  try {
+    globalThis.fetch = async (_url, request) => {
+      sent++
+      const body = JSON.parse(request.body)
+      token = /\/account\/reset\?token=([0-9a-f]{64})/.exec(body.text)?.[1]
+      assert.ok(token)
+      assert.ok(body.html.includes(`href="https://example.invalid/account/reset?token=${token}"`))
+      assert.ok(body.html.includes("Halima"))
+      assert.deepEqual(body.to, [email])
+      return Response.json({ id: "reset-email" })
+    }
+    assert.deepEqual(await lib.sendPasswordResetEmail(db, `ghost_${Date.now()}@x.com`, config), { ok: false, reason: "no_account" })
+    assert.equal(sent, 0)
+    assert.deepEqual(await lib.sendPasswordResetEmail(db, email, { ...config, token: "" }), { ok: false, reason: "not_configured" })
+    assert.deepEqual(await lib.sendPasswordResetEmail(db, email, config), { ok: true })
+    assert.equal(sent, 1)
+    assert.equal((await one(`SELECT status FROM email_log WHERE template = 'password_reset' AND provider_id = 'reset-email'`)).status, "sent")
+    assert.equal((await lib.checkPasswordResetToken(db, token)).ok, true)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
 /* ------------------------------------------------------------- throttling */
 await test("the rate limiter counts per key and blocks past the limit", async () => {
   const key = `t_${Date.now()}`

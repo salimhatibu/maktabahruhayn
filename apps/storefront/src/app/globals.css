@@ -5964,3 +5964,36 @@ input[type="radio"] {
   margin: 0.6rem 0 0;
   font-size: 0.85rem;
 }
+
+/* Password reset */
+.forgot-link {
+  margin: -0.4rem 0 0;
+  text-align: right;
+  font-size: 0.88rem;
+}
+
+.auth-aside {
+  margin: 1rem 0 0;
+  font-size: 0.9rem;
+  text-align: center;
+}
+
+.reset-sent {
+  padding: 1rem 1.1rem;
+  border: 1px solid rgba(47, 107, 79, 0.35);
+  border-radius: 10px;
+  background: #f1faf4;
+  color: #245b40;
+}
+
+.reset-sent p {
+  margin: 0;
+  line-height: 1.55;
+}
+
+.reset-sent .reset-sent-title {
+  margin-bottom: 0.3rem;
+  font-family: var(--font-serif), Georgia, serif;
+  font-size: 1.3rem;
+  font-weight: 600;
+}
