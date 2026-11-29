@@ -1270,6 +1270,209 @@ await test("hostile listing input cannot break the query", async () => {
   }
 })
 
+/* ---------------------------------------------------------- taaruf cards */
+const CARD_PRODUCTS = ["prd_taaruf-cards-for-him", "prd_taaruf-cards-for-her", "prd_taaruf-cards-bundle"]
+const CARD_VARIANT = { him: "var_taaruf-cards-for-him", her: "var_taaruf-cards-for-her", bundle: "var_taaruf-cards-bundle" }
+async function paidCardOrder(variantId, fields) {
+  const cartId = await cartWith([[variantId, 1]], { currency: "kes", ...fields })
+  await lib.setCartFields(db, cartId, { shippingOptionId: lib.DIGITAL_DELIVERY_ID, shippingTotalMinor: 0 })
+  const cart = await lib.getCart(db, cartId)
+  const reference = `cards_${cartId}`
+  await lib.recordPendingPayment(db, { cartId, provider: "mpesa", reference, amountMinor: cart.totals.totalMinor, currency: "kes" })
+  await lib.settlePayment(db, { provider: "mpesa", reference, status: "captured" })
+  const placed = await lib.finalizePaidCart(db, { cartId, provider: "mpesa", reference, paidMinor: cart.totals.totalMinor, currency: "kes" })
+  assert.equal(placed.ok, true, JSON.stringify(placed))
+  return placed.orderId
+}
+
+await test("Ta'aruf Cards ship as unpublished, untracked digital products priced in KES", async () => {
+  for (const id of CARD_PRODUCTS) {
+    const row = await one(
+      `SELECT p.status, p.delivery_type, p.digital_file_url, v.manage_inventory, vp.amount_minor
+         FROM product p JOIN variant v ON v.product_id = p.id
+         JOIN variant_price vp ON vp.variant_id = v.id AND vp.currency_code = 'kes' AND vp.kind = 'base'
+        WHERE p.id = ?1`, id)
+    assert.equal(row.status, "draft", id)
+    assert.equal(row.delivery_type, "digital", id)
+    assert.equal(row.digital_file_url, null, id)
+    assert.equal(row.manage_inventory, 0, id)
+    assert.equal(row.amount_minor, id.endsWith("bundle") ? 350000 : 200000, id)
+  }
+  await assert.rejects(lib.addLine(db, await lib.createCart(db, { currency: "kes", countryCode: "ke" }), CARD_VARIANT.him, 1, "kes"), /not available/)
+})
+
+await test("Ta'aruf Cards belong only to the paid, active order's owner", async () => {
+  await db.prepare(`UPDATE product SET status = 'published' WHERE id IN (?1, ?2, ?3)`).bind(...CARD_PRODUCTS).run()
+  const stamp = Date.now()
+  const owner = await lib.createCustomer(db, { email: `cards_owner_${stamp}@x.com`, password: "password-owner" })
+  const other = await lib.createCustomer(db, { email: `cards_other_${stamp}@x.com`, password: "password-other" })
+  const guest = await lib.createCustomer(db, { email: `cards_guest_${stamp}@x.com`, password: "password-guest" })
+  const decks = (customer) => lib.getOwnedCardDecks(db, { customerId: customer.customerId })
+  try {
+    assert.deepEqual(await decks(owner), [])
+
+    // An unpaid cart grants nothing, even with a payment started.
+    const unpaid = await cartWith([[CARD_VARIANT.bundle, 1]], { currency: "kes", customerId: owner.customerId, email: `cards_owner_${stamp}@x.com` })
+    await lib.recordPendingPayment(db, { cartId: unpaid, provider: "mpesa", reference: `cards_unpaid_${unpaid}`, amountMinor: 350000, currency: "kes" })
+    assert.deepEqual(await decks(owner), [])
+
+    const himOrder = await paidCardOrder(CARD_VARIANT.him, { customerId: owner.customerId, email: `cards_owner_${stamp}@x.com` })
+    assert.deepEqual(await decks(owner), ["him"])
+    const bundleOrder = await paidCardOrder(CARD_VARIANT.bundle, { customerId: owner.customerId, email: `cards_owner_${stamp}@x.com` })
+    assert.deepEqual(await decks(owner), ["him", "her"])
+    assert.deepEqual(await lib.cardDecksInOrder(db, bundleOrder), ["him", "her"])
+    assert.deepEqual(await lib.cardDecksInOrder(db, himOrder), ["him"])
+
+    // Another customer gets nothing from someone else's orders.
+    assert.deepEqual(await decks(other), [])
+    assert.deepEqual(await decks(other), [])
+
+    // A guest checkout is claimed by signing up with the same email, but only
+    // once that address is verified: signing up alone proves nothing.
+    await paidCardOrder(CARD_VARIANT.her, { customerId: null, email: `Cards_Guest_${stamp}@X.com ` })
+    assert.deepEqual(await decks(guest), [])
+    assert.deepEqual(await lib.cardDecksAwaitingVerification(db, guest.customerId), ["her"])
+    const link = await lib.createEmailVerification(db, guest.customerId)
+    assert.equal(link.ok, true)
+    assert.equal((await lib.verifyEmailToken(db, link.token)).ok, true)
+    assert.deepEqual(await decks(guest), ["her"])
+    assert.deepEqual(await lib.cardDecksAwaitingVerification(db, guest.customerId), [])
+    assert.deepEqual(await decks(other), [])
+
+    // An order placed while signed in to the account needs no verification,
+    // even when its email differs; another account's order is matched by email only.
+    assert.equal((await one(`SELECT email_verified_at FROM customer WHERE id = ?1`, owner.customerId)).email_verified_at, null)
+    await paidCardOrder(CARD_VARIANT.her, { customerId: other.customerId, email: `cards_owner_${stamp}@x.com` })
+    assert.deepEqual(await decks(owner), ["him", "her"])
+    assert.deepEqual(await decks(other), ["her"])
+
+    // Refunded or cancelled orders stop granting access.
+    await db.prepare(`UPDATE "order" SET payment_status = 'refunded' WHERE id = ?1`).bind(bundleOrder).run()
+    assert.deepEqual(await decks(owner), ["him"])
+    await db.prepare(`UPDATE "order" SET status = 'cancelled' WHERE id = ?1`).bind(himOrder).run()
+    assert.deepEqual(await decks(owner), [])
+    await db.prepare(`UPDATE "order" SET payment_status = 'awaiting', status = 'pending' WHERE id = ?1`).bind(himOrder).run()
+    assert.deepEqual(await decks(owner), [])
+  } finally {
+    await db.prepare(`UPDATE product SET status = 'draft' WHERE id IN (?1, ?2, ?3)`).bind(...CARD_PRODUCTS).run()
+  }
+})
+
+await test("Ta'aruf Cards are delivered as one link to the account, never a file", async () => {
+  await db.prepare(`UPDATE product SET status = 'published' WHERE id IN (?1, ?2, ?3)`).bind(...CARD_PRODUCTS).run()
+  const originalFetch = globalThis.fetch
+  globalThis.__digitalTestDb = db
+  try {
+    const orderId = await paidCardOrder(CARD_VARIANT.bundle, { email: "cards_mail@example.com" })
+    let sent = 0
+    globalThis.fetch = async (_url, request) => {
+      sent++
+      const email = JSON.parse(request.body)
+      assert.ok(email.html.includes(`href="https://example.invalid/account/cards"`))
+      assert.ok(email.text.includes("https://example.invalid/account/cards"))
+      assert.ok(!email.text.includes("/digital/"))
+      return Response.json({ id: "email-id" })
+    }
+    // No bucket is configured: card orders must not need one.
+    const result = await lib.notifyOrder(db, orderId, "digital_delivery", { endpoint: "https://example.invalid/emails", token: "test", storeUrl: "https://example.invalid" })
+    assert.equal(result.ok, true, JSON.stringify(result))
+    assert.equal(sent, 1)
+
+    const item = await one(`SELECT id FROM order_item WHERE order_id = ?1`, orderId)
+    const response = await digitalRoute.GET(new Request(`https://example.invalid/digital/${orderId}/${item.id}`), {
+      params: Promise.resolve({ orderId, itemId: item.id }),
+    })
+    assert.equal(response.status, 303)
+    assert.equal(response.headers.get("location"), "https://example.invalid/account/cards")
+  } finally {
+    globalThis.fetch = originalFetch
+    delete globalThis.__digitalTestDb
+    await db.prepare(`UPDATE product SET status = 'draft' WHERE id IN (?1, ?2, ?3)`).bind(...CARD_PRODUCTS).run()
+  }
+})
+
+await test("card progress stores only valid card numbers, per customer and deck", async () => {
+  const customer = await lib.createCustomer(db, { email: `cards_progress_${Date.now()}@x.com`, password: "password-progress" })
+  const saved = await lib.saveCardProgress(db, customer.customerId, "him", [3, 1, 3, 0, -2, 67, 2.5, "4", 66], 66)
+  assert.deepEqual(saved, [1, 3, 66])
+  await lib.saveCardProgress(db, customer.customerId, "her", "not a list", 68)
+  assert.deepEqual(await lib.getCardProgress(db, customer.customerId), { him: [1, 3, 66], her: [] })
+  await lib.saveCardProgress(db, customer.customerId, "him", [5], 66)
+  assert.deepEqual((await lib.getCardProgress(db, customer.customerId)).him, [5])
+  await assert.rejects(db.prepare(`INSERT INTO customer_card_progress (customer_id, deck) VALUES (?1, 'both')`).bind(customer.customerId).run())
+})
+
+/* ----------------------------------------------------- email verification */
+await test("verification links are single use, expire, and only the latest works", async () => {
+  const customer = await lib.createCustomer(db, { email: `verify_${Date.now()}@x.com`, password: "password-verify" })
+  const verified = async () => (await one(`SELECT email_verified_at FROM customer WHERE id = ?1`, customer.customerId)).email_verified_at
+  const first = await lib.createEmailVerification(db, customer.customerId)
+  assert.equal(first.ok, true)
+  assert.equal(await one(`SELECT COUNT(*) AS n FROM email_verification WHERE token_hash = ?1`, first.token).then((r) => r.n), 0, "raw token stored")
+
+  // Expired links are refused and do not verify.
+  await db.prepare(`UPDATE email_verification SET expires_at = '2000-01-01T00:00:00.000Z' WHERE customer_id = ?1`).bind(customer.customerId).run()
+  assert.deepEqual(await lib.verifyEmailToken(db, first.token), { ok: false, reason: "expired" })
+  assert.equal(await verified(), null)
+
+  // A new link may not follow within a minute; once allowed, the old one is dead.
+  await db.prepare(`UPDATE email_verification SET created_at = '2000-01-01T00:00:00.000Z' WHERE customer_id = ?1`).bind(customer.customerId).run()
+  const older = await lib.createEmailVerification(db, customer.customerId)
+  assert.deepEqual(await lib.createEmailVerification(db, customer.customerId), { ok: false, reason: "rate_limited" })
+  await db.prepare(`UPDATE email_verification SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ','now','-2 minutes') WHERE customer_id = ?1`).bind(customer.customerId).run()
+  const latest = await lib.createEmailVerification(db, customer.customerId)
+  assert.equal(latest.ok, true)
+  assert.equal((await lib.verifyEmailToken(db, older.token)).ok, false)
+
+  assert.deepEqual(await lib.verifyEmailToken(db, "not-a-token"), { ok: false, reason: "invalid" })
+  assert.deepEqual(await lib.verifyEmailToken(db, "0".repeat(64)), { ok: false, reason: "invalid" })
+  const [a, b] = await Promise.all([lib.verifyEmailToken(db, latest.token), lib.verifyEmailToken(db, latest.token)])
+  assert.equal([a, b].filter((r) => r.ok).length, 1, "a link verifies once")
+  assert.ok(await verified())
+  assert.deepEqual(await lib.verifyEmailToken(db, latest.token), { ok: false, reason: "invalid" })
+  assert.deepEqual(await lib.createEmailVerification(db, customer.customerId), { ok: false, reason: "already_verified" })
+})
+
+await test("verification links are capped per day and bound to the address they were sent to", async () => {
+  const customer = await lib.createCustomer(db, { email: `verify_cap_${Date.now()}@x.com`, password: "password-cap" })
+  for (let i = 0; i < 5; i++) {
+    assert.equal((await lib.createEmailVerification(db, customer.customerId)).ok, true, `link ${i + 1}`)
+    await db.prepare(`UPDATE email_verification SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ','now','-5 minutes') WHERE customer_id = ?1`).bind(customer.customerId).run()
+  }
+  assert.deepEqual(await lib.createEmailVerification(db, customer.customerId), { ok: false, reason: "rate_limited" })
+  await db.prepare(`UPDATE email_verification SET created_at = '2000-01-01T00:00:00.000Z' WHERE customer_id = ?1`).bind(customer.customerId).run()
+  const link = await lib.createEmailVerification(db, customer.customerId)
+  // An address changed after the link was sent is not the one it proves.
+  await db.prepare(`UPDATE customer SET email = ?2 WHERE id = ?1`).bind(customer.customerId, `changed_${Date.now()}@x.com`).run()
+  assert.equal((await lib.verifyEmailToken(db, link.token)).ok, false)
+  assert.equal((await one(`SELECT email_verified_at FROM customer WHERE id = ?1`, customer.customerId)).email_verified_at, null)
+})
+
+await test("the verification email carries one working link and is logged", async () => {
+  const originalFetch = globalThis.fetch
+  const customer = await lib.createCustomer(db, { email: `verify_mail_${Date.now()}@x.com`, password: "password-mail", firstName: "Maryam" })
+  const config = { endpoint: "https://example.invalid/emails", token: "test", storeUrl: "https://example.invalid/" }
+  let token
+  try {
+    assert.deepEqual(await lib.sendEmailVerification(db, customer.customerId, { ...config, endpoint: "" }), { ok: false, reason: "not_configured" })
+    globalThis.fetch = async (_url, request) => {
+      const email = JSON.parse(request.body)
+      token = /\/account\/verify\?token=([0-9a-f]{64})/.exec(email.text)?.[1]
+      assert.ok(token)
+      assert.ok(email.html.includes(`href="https://example.invalid/account/verify?token=${token}"`))
+      assert.ok(email.html.includes("Maryam"))
+      return Response.json({ id: "email-id" })
+    }
+    assert.deepEqual(await lib.sendEmailVerification(db, customer.customerId, config), { ok: true })
+    assert.deepEqual(await lib.sendEmailVerification(db, customer.customerId, config), { ok: false, reason: "rate_limited" })
+    const log = await one(`SELECT status FROM email_log WHERE template = 'email_verification' AND provider_id = 'email-id' ORDER BY created_at DESC`)
+    assert.equal(log.status, "sent")
+    assert.equal((await lib.verifyEmailToken(db, token)).ok, true)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
 /* ------------------------------------------------------------- throttling */
 await test("the rate limiter counts per key and blocks past the limit", async () => {
   const key = `t_${Date.now()}`

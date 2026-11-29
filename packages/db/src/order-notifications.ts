@@ -3,7 +3,11 @@ import type { D1 } from "./client"
 import { getSettings } from "./catalogue"
 import { toMajor } from "./money"
 import { DEFAULT_SETTINGS, type EmailSettings } from "./settings-defaults"
+import { isCardHandle } from "./taaruf-cards"
 import { newId } from "./writes"
+
+/** Where Ta'aruf Cards are read; sign-in is required there. */
+export const TAARUF_CARDS_PATH = "/account/cards"
 
 export type OrderNotificationEvent = "order_placed" | "order_completed" | "review_request" | "digital_delivery"
 
@@ -59,22 +63,27 @@ async function sendOrderNotification(
   }>(db)
   const digitalItems = event === "digital_delivery" && order.payment_status === "captured" && order.status !== "cancelled"
     ? await db.prepare(
-      `SELECT oi.id, oi.product_title, p.digital_file_url FROM order_item oi
+      `SELECT oi.id, oi.product_title, p.handle, p.digital_file_url FROM order_item oi
        JOIN variant v ON v.id = oi.variant_id JOIN product p ON p.id = v.product_id
        WHERE oi.order_id = ?1 AND p.delivery_type = 'digital'`
-    ).bind(orderId).all<{ id: string; product_title: string; digital_file_url: string | null }>()
+    ).bind(orderId).all<{ id: string; product_title: string; handle: string; digital_file_url: string | null }>()
     : null
+  // Ta'aruf Cards have no file: they are read in the account, so they get one
+  // link to the card viewer instead of a file link each.
+  const fileItems = (digitalItems?.results ?? []).filter((item) => !isCardHandle(item.handle))
+  const hasCards = (digitalItems?.results ?? []).some((item) => isCardHandle(item.handle))
   let digitalError: string | null = null
   if (event === "digital_delivery") {
     if (order.payment_status !== "captured" || order.status === "cancelled") return { ok: false, error: "Digital access requires a paid, active order." }
     if (!digitalItems?.results.length) return { ok: true }
-    if (digitalItems.results.some((item) => !item.digital_file_url)) digitalError = "A digital product has no file configured."
+    if (fileItems.some((item) => !item.digital_file_url)) digitalError = "A digital product has no file configured."
     else if (!config.storeUrl || !/^https:\/\//i.test(config.storeUrl)) digitalError = "The storefront URL is not configured for digital delivery."
-    else if (!config.digitalFileAvailable) digitalError = "Digital file storage is not configured."
-    else {
+    else if (fileItems.length && !config.digitalFileAvailable) digitalError = "Digital file storage is not configured."
+    else if (fileItems.length && config.digitalFileAvailable) {
+      const available = config.digitalFileAvailable
       try {
-        for (const item of digitalItems.results) {
-          if (!item.digital_file_url || !(await config.digitalFileAvailable(item.digital_file_url))) {
+        for (const item of fileItems) {
+          if (!item.digital_file_url || !(await available(item.digital_file_url))) {
             digitalError = "A digital file is missing or is not in the configured media bucket."
             break
           }
@@ -86,7 +95,7 @@ async function sendOrderNotification(
     }
   }
   const template = event === "digital_delivery"
-    ? { enabled: true, subject: "Your digital books for order #{{order.display_id}} are ready", body: "Assalamu alaikum {{customer.first_name}},\n\nJazakAllahu khayran for your order. Your payment is confirmed and your digital books are ready for you:\n\n{{digital.links}}\n\nWe hope they bring you much benefit. Please keep your personal reading links private. If you have any trouble opening a book, simply reply to this email and we’ll be glad to help.\n\nWith warm wishes,\n{{store.name}}" }
+    ? { enabled: true, subject: "Your digital books for order #{{order.display_id}} are ready", body: `Assalamu alaikum {{customer.first_name}},\n\nJazakAllahu khayran for your order. Your payment is confirmed and your digital books are ready for you:\n\n{{digital.links}}\n\n${hasCards ? "Ta’aruf Cards are read online in your account: sign in, or create an account, with this email address to open them.\n\n" : ""}We hope they bring you much benefit. Please keep your personal reading links private. If you have any trouble opening a book, simply reply to this email and we’ll be glad to help.\n\nWith warm wishes,\n{{store.name}}` }
     : settings.email?.templates?.[event] ?? DEFAULT_SETTINGS.email.templates[event]
   if (!template.enabled) return { ok: true }
 
@@ -123,10 +132,11 @@ async function sendOrderNotification(
   const reviewButtons = (reviewLinks?.results ?? []).map((item) =>
     `<p style="margin:10px 0">${button(`${storeUrl}/books/${encodeURIComponent(item.handle)}#reviews`, `Write a review: ${item.title}`)}</p>`
   ).join("")
-  const digitalLinks = (digitalItems?.results ?? []).map((item) => ({
+  const digitalLinks = fileItems.map((item) => ({
     title: item.product_title,
     url: `${storeUrl}/digital/${encodeURIComponent(orderId)}/${encodeURIComponent(item.id)}`,
   }))
+  if (hasCards) digitalLinks.push({ title: "Ta'aruf Cards", url: `${storeUrl}${TAARUF_CARDS_PATH}` })
   values["digital.links"] = digitalLinks.map((item) => `${item.title}: ${item.url}`).join("\n")
   values["order.status_button"] = `${storeUrl}/order-status`
   values["store.browse_button"] = `${storeUrl}/books`

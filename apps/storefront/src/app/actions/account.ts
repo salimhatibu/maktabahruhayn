@@ -16,8 +16,9 @@ import {
 } from "@/lib/auth"
 import { attachCartToCustomer } from "@/lib/cart"
 import { getCloudflareContext } from "@opennextjs/cloudflare"
-import { createReview, subscribeNewsletter } from "@maktabah/db"
+import { createReview, subscribeNewsletter, verifyEmailToken } from "@maktabah/db"
 import { db } from "@/lib/db"
+import { sendVerificationEmail } from "@/lib/email-verification"
 import { LIMITS, throttle } from "@/lib/rate-limit"
 
 export type AccountFormState = { error: string | null; message?: string | null }
@@ -159,8 +160,9 @@ export async function registerAction(_prev: AccountFormState, formData: FormData
     return { error: payment }
   }
 
+  let customerId: string
   try {
-    await register({
+    customerId = await register({
       email,
       password,
       first_name: field("first_name"),
@@ -177,6 +179,8 @@ export async function registerAction(_prev: AccountFormState, formData: FormData
         : "We could not create your account. Please try again.",
     }
   }
+  // The account works without it; verifying unlocks what was bought by email.
+  await sendVerificationEmail(customerId).catch((error) => console.error("Verification email failed", error))
 
   if (address) {
     await saveCustomerAddress({
@@ -437,4 +441,53 @@ export async function newsletterAction(_prev: NewsletterState, formData: FormDat
   } catch {
     return { error: "We could not sign you up. Please try again." }
   }
+}
+
+/** Sends a fresh verification link to the signed-in customer. */
+export async function resendVerificationAction(): Promise<AccountFormState> {
+  const customer = await getCustomer().catch(() => null)
+  if (!customer) {
+    return { error: "Please sign in again." }
+  }
+  if (customer.email_verified) {
+    return { error: null, message: "Your email address is already verified." }
+  }
+  const limited = await throttle("verify_email", LIMITS.verifyEmail.ip, { ...LIMITS.verifyEmail.key, key: customer.id })
+  if (limited) {
+    return { error: limited }
+  }
+  const result = await sendVerificationEmail(customer.id).catch(() => ({ ok: false as const, reason: "send_failed" as const }))
+  if (result.ok) {
+    return { error: null, message: `We sent a new link to ${customer.email}. It works once and expires in 24 hours.` }
+  }
+  if (result.reason === "already_verified") {
+    return { error: null, message: "Your email address is already verified." }
+  }
+  if (result.reason === "rate_limited") {
+    return { error: "We sent a link a moment ago. Please check your inbox and spam folder, or try again in a minute." }
+  }
+  return { error: "We could not send the email right now. Please try again later." }
+}
+
+export type VerifyEmailState = { error: string | null }
+
+/**
+ * Confirms an email from its link. A button press rather than the page load
+ * does it, so mail scanners that open links cannot use up the token.
+ */
+export async function verifyEmailAction(_prev: VerifyEmailState, formData: FormData): Promise<VerifyEmailState> {
+  const limited = await throttle("verify_email_token", LIMITS.verifyEmail.ip)
+  if (limited) {
+    return { error: limited }
+  }
+  const result = await verifyEmailToken(await db(), String(formData.get("token") || "").slice(0, 100))
+  if (!result.ok) {
+    return {
+      error: result.reason === "expired"
+        ? "This link has expired. Sign in and send yourself a new one from your account."
+        : "This link is not valid or has already been used.",
+    }
+  }
+  revalidatePath("/account", "layout")
+  redirect("/account/cards?verified=1")
 }
