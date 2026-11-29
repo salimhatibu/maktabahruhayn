@@ -1,5 +1,5 @@
 import type { Metadata } from "next"
-import { Great_Vibes } from "next/font/google"
+import localFont from "next/font/local"
 import Link from "next/link"
 import { redirect } from "next/navigation"
 import {
@@ -19,7 +19,13 @@ export const metadata: Metadata = { title: "Ta'aruf Cards", robots: { index: fal
 export const dynamic = "force-dynamic"
 export const revalidate = 0
 
-const script = Great_Vibes({ variable: "--font-script", subsets: ["latin"], weight: "400", display: "swap" })
+const script = localFont({
+  variable: "--font-script",
+  src: "../../fonts/great-vibes-latin.woff2",
+  weight: "400",
+  display: "swap",
+  fallback: ["cursive"],
+})
 
 const BUNDLE_HANDLE = "taaruf-cards-bundle"
 

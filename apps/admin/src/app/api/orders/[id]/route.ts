@@ -22,7 +22,7 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ id
       WHERE oi.order_id = ?1`).bind(id),
     database.prepare(`SELECT * FROM payment WHERE order_id = ?1 ORDER BY created_at DESC`).bind(id),
     database.prepare(`SELECT * FROM shipment WHERE order_id = ?1 ORDER BY created_at DESC`).bind(id),
-    database.prepare(`SELECT event, status FROM order_notification WHERE order_id = ?1`).bind(id),
+    database.prepare(`SELECT event, status, error, attempts FROM order_notification WHERE order_id = ?1`).bind(id),
   ])
 
   return NextResponse.json({

@@ -1,5 +1,5 @@
 import type { Metadata } from "next"
-import { Amiri, Cormorant_Garamond, Jost } from "next/font/google"
+import localFont from "next/font/local"
 import { BackToTop } from "@/components/back-to-top"
 import { CartProvider } from "@/components/cart-context"
 import { NewsletterPopup } from "@/components/newsletter"
@@ -16,21 +16,35 @@ import { currentLocale, isRtl } from "@/lib/i18n"
 import { getSiteConfig, themeCss, whatsappLink } from "@/lib/site-config"
 import "./globals.css"
 
+// Fonts are committed under ./fonts (SIL Open Font License, texts alongside)
+// rather than fetched from Google at build time, so a build never depends on
+// fonts.googleapis.com being reachable.
+
 // Jost: a geometric sans in the British (Johnston/Futura) tradition.
-const sans = Jost({ variable: "--font-sans", subsets: ["latin"], display: "swap" })
-// Cormorant Garamond: classical Garamond display serif for headings and the wordmark.
-const serif = Cormorant_Garamond({
-  variable: "--font-serif",
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  style: ["normal", "italic"],
+const sans = localFont({
+  variable: "--font-sans",
+  src: [{ path: "./fonts/jost-latin.woff2", weight: "100 900", style: "normal" }],
   display: "swap",
+  fallback: ["system-ui", "Arial", "sans-serif"],
 })
-const arabic = Amiri({
-  variable: "--font-arabic",
-  subsets: ["arabic"],
-  weight: ["400", "700"],
+// Cormorant Garamond: classical Garamond display serif for headings and the wordmark.
+const serif = localFont({
+  variable: "--font-serif",
+  src: [
+    { path: "./fonts/cormorant-garamond-latin.woff2", weight: "400 700", style: "normal" },
+    { path: "./fonts/cormorant-garamond-italic-latin.woff2", weight: "400 700", style: "italic" },
+  ],
   display: "swap",
+  fallback: ["Georgia", "Times New Roman", "serif"],
+})
+const arabic = localFont({
+  variable: "--font-arabic",
+  src: [
+    { path: "./fonts/amiri-400-arabic.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/amiri-700-arabic.woff2", weight: "700", style: "normal" },
+  ],
+  display: "swap",
+  fallback: ["Times New Roman", "serif"],
 })
 
 export const metadata: Metadata = {
