@@ -26,7 +26,7 @@ export async function saveCardProgressAction(deck: unknown, asked: unknown): Pro
     return { ok: false, error: limited }
   }
   const database = await db()
-  const owned = await getOwnedCardDecks(database, { customerId: customer.id, email: customer.email })
+  const owned = await getOwnedCardDecks(database, { customerId: customer.id })
   if (!owned.includes(deck)) {
     return { ok: false, error: "This deck is not on your account." }
   }

@@ -62,6 +62,7 @@ export const LIMITS = {
   newsletter: { ip: { limit: 20, windowSeconds: 3600 } },
   orderLookup: { ip: { limit: 30, windowSeconds: 600 } },
   stockAlert: { ip: { limit: 20, windowSeconds: 3600 } },
+  verifyEmail: { ip: { limit: 30, windowSeconds: 3600 }, key: { limit: 5, windowSeconds: 3600 } },
   // Saves are debounced in the viewer, so a reader rarely makes more than a few a minute.
   cardProgress: { ip: { limit: 600, windowSeconds: 600 }, key: { limit: 120, windowSeconds: 600 } },
 } as const

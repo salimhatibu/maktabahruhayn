@@ -20,6 +20,8 @@ export type CustomerRow = {
   phone: string | null
   paymentPref: string | null
   mpesaPhone: string | null
+  /** When the address was proven by a verification link; null until then. */
+  emailVerifiedAt: string | null
   addresses: CustomerAddressRow[]
 }
 
@@ -108,6 +110,14 @@ async function sha256(value: string): Promise<string> {
   return toHex(await crypto.subtle.digest("SHA-256", encoder.encode(value)))
 }
 
+/** A secret for a cookie or a link: 32 bytes from the CSPRNG, as hex. */
+export function randomToken(): string {
+  return toHex(crypto.getRandomValues(new Uint8Array(32)).buffer)
+}
+
+/** How a secret token is stored: only its SHA-256, never the token itself. */
+export const hashToken = sha256
+
 /* ---------------------------------------------------------------- accounts */
 
 export async function findCustomerByEmail(db: D1, email: string) {
@@ -174,7 +184,7 @@ export async function createCustomer(
 export async function getCustomerById(db: D1, customerId: string): Promise<CustomerRow | null> {
   const row = await db
     .prepare(
-      `SELECT id, email, first_name, last_name, phone, payment_pref, mpesa_phone
+      `SELECT id, email, first_name, last_name, phone, payment_pref, mpesa_phone, email_verified_at
          FROM customer WHERE id = ?1`
     )
     .bind(customerId)
@@ -194,6 +204,7 @@ export async function getCustomerById(db: D1, customerId: string): Promise<Custo
     phone: row.phone,
     paymentPref: row.payment_pref,
     mpesaPhone: row.mpesa_phone,
+    emailVerifiedAt: row.email_verified_at ?? null,
     addresses: results.map((address) => ({
       id: address.id,
       firstName: address.first_name,
@@ -312,7 +323,7 @@ export async function setDefaultAddress(db: D1, customerId: string, addressId: s
 
 /** Returns the raw token for the cookie; only its hash is stored. */
 export async function createSession(db: D1, customerId: string): Promise<string> {
-  const token = toHex(crypto.getRandomValues(new Uint8Array(32)).buffer)
+  const token = randomToken()
   const expires = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000).toISOString()
   await db
     .prepare(`INSERT INTO customer_session (token_hash, customer_id, expires_at) VALUES (?1, ?2, ?3)`)

@@ -6,7 +6,7 @@ import { orderStatusLabel } from "@/components/order-details"
 import { getCustomer, listOrders, paymentPreference } from "@/lib/auth"
 import { formatMoney } from "@/lib/format"
 import { currentRegion, listShippingCountries } from "@/lib/region-context"
-import { AddressBook, PaymentPreferenceForm, ProfileForm, type SavedAddress } from "./forms"
+import { AddressBook, PaymentPreferenceForm, ProfileForm, ResendVerificationForm, type SavedAddress } from "./forms"
 
 export const metadata: Metadata = { title: "My Account", robots: { index: false } }
 
@@ -56,6 +56,17 @@ export default async function AccountPage() {
           </button>
         </form>
       </div>
+
+      {customer.email_verified ? null : (
+        <section className="panel account-verify" aria-labelledby="verify-title">
+          <h2 id="verify-title" className="panel-title">Confirm your email address</h2>
+          <p className="muted">
+            We sent a link to {customer.email}. Confirming it keeps your account safe and unlocks anything you bought
+            with this address before you signed in.
+          </p>
+          <ResendVerificationForm />
+        </section>
+      )}
 
       <dl className="account-overview">
         <div>

@@ -7,10 +7,12 @@ import {
   deleteAddressAction,
   loginAction,
   registerAction,
+  resendVerificationAction,
   saveAddressBookAction,
   setDefaultAddressAction,
   updatePaymentPreferenceAction,
   updateProfileAction,
+  verifyEmailAction,
   type AccountFormState,
 } from "@/app/actions/account"
 import { AddressFields, EMPTY_ADDRESS, type AddressValue, type CountryOption } from "@/components/address-fields"
@@ -354,5 +356,32 @@ export function AddressBook({ addresses, countries }: { addresses: SavedAddress[
         </div>
       )}
     </div>
+  )
+}
+
+/** Sends a new verification link; used on the account page and the cards page. */
+export function ResendVerificationForm({ label = "Resend verification email", className }: { label?: string; className?: string }) {
+  const [state, action] = useActionState(resendVerificationAction, initial)
+  return (
+    <form action={action} className={className}>
+      <Feedback state={state} />
+      <Submit label={label} block={false} />
+    </form>
+  )
+}
+
+/** Confirms the email from a link; the token never leaves this form. */
+export function VerifyEmailForm({ token }: { token: string }) {
+  const [state, action] = useActionState(verifyEmailAction, { error: null })
+  return (
+    <form action={action}>
+      <input type="hidden" name="token" value={token} />
+      {state.error ? (
+        <p className="form-banner" role="alert">
+          {state.error}
+        </p>
+      ) : null}
+      <Submit label="Confirm my email" block={false} />
+    </form>
   )
 }

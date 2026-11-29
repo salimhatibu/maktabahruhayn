@@ -2,11 +2,18 @@ import type { Metadata } from "next"
 import { Great_Vibes } from "next/font/google"
 import Link from "next/link"
 import { redirect } from "next/navigation"
-import { DECK_PRODUCT_HANDLE, getCardProgress, getOwnedCardDecks, type CardDeck } from "@maktabah/db"
+import {
+  DECK_PRODUCT_HANDLE,
+  cardDecksAwaitingVerification,
+  getCardProgress,
+  getOwnedCardDecks,
+  type CardDeck,
+} from "@maktabah/db"
 import { TaarufCardViewer } from "@/components/taaruf-card-viewer"
 import { getCustomer } from "@/lib/auth"
 import { db } from "@/lib/db"
 import { DECK_TITLES, deckCards, type Card } from "@/lib/taaruf-cards/cards"
+import { ResendVerificationForm } from "../forms"
 
 export const metadata: Metadata = { title: "Ta'aruf Cards", robots: { index: false, follow: false } }
 export const dynamic = "force-dynamic"
@@ -22,11 +29,26 @@ export default async function TaarufCardsPage() {
     redirect("/account/login?next=/account/cards")
   }
   const database = await db()
-  const owned = await getOwnedCardDecks(database, { customerId: customer.id, email: customer.email })
+  const [owned, awaiting] = await Promise.all([
+    getOwnedCardDecks(database, { customerId: customer.id }),
+    cardDecksAwaitingVerification(database, customer.id),
+  ])
+  const verifyPanel = awaiting.length ? (
+    <section className="tc-verify" aria-labelledby="tc-verify-title">
+      <h2 id="tc-verify-title" className="tc-verify-title">Verify your email to unlock your cards</h2>
+      <p>
+        We found {awaiting.length === 2 ? "both decks" : `the ${DECK_TITLES[awaiting[0]]} deck`} in an order placed as a guest
+        with <strong>{customer.email}</strong>. Confirm that this address is yours, using the link we email you, and they
+        will appear here.
+      </p>
+      <ResendVerificationForm label="Email me a verification link" className="tc-verify-form" />
+    </section>
+  ) : null
 
   if (!owned.length) {
     return (
       <main className={`tc-page ${script.variable}`}>
+        {verifyPanel}
         <section className="tc-locked">
           <p className="tc-wordmark">
             <span className="tc-script">Ta&rsquo;aruf</span>
@@ -65,6 +87,7 @@ export default async function TaarufCardsPage() {
 
   return (
     <main className={`tc-page ${script.variable}`}>
+      {verifyPanel}
       <TaarufCardViewer
         decks={decks}
         titles={DECK_TITLES}

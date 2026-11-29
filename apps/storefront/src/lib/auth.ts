@@ -37,6 +37,8 @@ export type Customer = {
   first_name: string | null
   last_name: string | null
   phone: string | null
+  /** Whether the address has been proven by a verification link. */
+  email_verified: boolean
   metadata?: Record<string, unknown> | null
   addresses?: {
     id: string
@@ -95,6 +97,7 @@ function toCustomer(row: CustomerRow): Customer {
     first_name: row.firstName,
     last_name: row.lastName,
     phone: row.phone,
+    email_verified: Boolean(row.emailVerifiedAt),
     metadata: { preferred_payment: row.paymentPref, mpesa_phone: row.mpesaPhone },
     addresses: row.addresses.map((address) => ({
       id: address.id,
@@ -292,7 +295,8 @@ export async function listOrders(): Promise<OrderSummary[]> {
 
 /**
  * An order, for whoever is entitled to see it:
- *   - the signed-in customer it belongs to (by account, or by their email),
+ *   - the signed-in customer it belongs to (by account, or by their email
+ *     once that address is verified),
  *   - a guest who supplies the email it was placed with, or
  *   - the browser that just placed it (its confirmation page).
  * Anyone else gets nothing, even with the order id in hand.
@@ -307,8 +311,10 @@ export async function getOrder(id: string, proof: { email?: string | null } = {}
   }
   const email = order.email.trim().toLowerCase()
   const customer = await getCustomer().catch(() => null)
+  // Matching by email needs a verified address: anyone can sign up with
+  // someone else's. Guests still prove it by typing the email (below).
   const ownsIt = customer
-    ? order.customerId === customer.id || email === customer.email.toLowerCase()
+    ? order.customerId === customer.id || (customer.email_verified && email === customer.email.toLowerCase())
     : false
   const knowsEmail = Boolean(proof.email) && proof.email!.trim().toLowerCase() === email
   const justPlaced = (await cookies()).get(LAST_ORDER_COOKIE)?.value === order.id
