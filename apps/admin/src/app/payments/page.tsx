@@ -47,6 +47,10 @@ type PaymentRequest = {
 const PROVIDERS: Record<string, string> = {
   pp_daraja_daraja: "M-Pesa",
   pp_system_default: "Manual / Test",
+  mpesa: "M-Pesa",
+  manual: "M-Pesa (manual)",
+  paystack: "Card (Paystack)",
+  stripe: "Card (Stripe, old)",
 }
 
 const STATUS_COLOR = { pending: "orange", paid: "green", failed: "red", cancelled: "grey", review: "orange" } as const

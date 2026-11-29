@@ -5940,3 +5940,27 @@ input[type="radio"] {
 .account-verify {
   border-left: 4px solid var(--gold);
 }
+
+/* Card payment (Paystack) in the checkout payment choice. */
+.card-brands {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.4rem;
+}
+
+.card-brands span {
+  padding: 0.2rem 0.55rem;
+  border: 1px solid var(--line, #e2d9c8);
+  border-radius: 6px;
+  background: #fff;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--brand, #1f3f37);
+}
+
+.card-notice {
+  margin: 0.6rem 0 0;
+  font-size: 0.85rem;
+}

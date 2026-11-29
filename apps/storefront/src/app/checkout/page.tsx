@@ -5,6 +5,7 @@ import { getCustomer, paymentPreference } from "@/lib/auth"
 import {
   getCart,
   activeMpesaCheckout,
+  cardCurrencySupported,
   completedMpesaCheckout,
   hasUnresolvedManualMpesaPayment,
   listPaymentChoices,
@@ -15,6 +16,7 @@ import {
 import { countryName, formatMoney } from "@/lib/format"
 import { getFreeShipping } from "@/lib/catalogue"
 import { currentRegion, listShippingCountries } from "@/lib/region-context"
+import { paystackSecret } from "@/lib/payments"
 import { getSiteConfig } from "@/lib/site-config"
 import { AddressForm, CompletedPaymentRedirect, DeliveryPaymentForm } from "./forms"
 import { CheckoutSummaryRows, ShippingSelection } from "./shipping-selection"
@@ -103,7 +105,12 @@ export default async function CheckoutPage({
         </p>
       ) : payment === "pending" ? (
         <p className="form-banner" role="status">
-          Your payment is still processing. Check Order Status in a few minutes.
+          Your payment is still processing. Check Order Status in a few minutes, and please don&apos;t pay again.
+        </p>
+      ) : payment === "review" ? (
+        <p className="form-banner" role="alert">
+          We received your card payment but could not finish the order automatically. We will contact you; please
+          don&apos;t pay again.
         </p>
       ) : null}
       {!customer ? (
@@ -160,6 +167,11 @@ export default async function CheckoutPage({
                   manualPaymentPending={manualPaymentPending}
                   mpesaPaymentPending={mpesaPaymentPending}
                   defaultPhone={address.phone || ""}
+                  cardNotice={
+                    paystackSecret() && !cardCurrencySupported(currency)
+                      ? "Card payments are charged in US dollars or Kenyan shillings. To pay by card, switch your currency to USD or KES at the top of the page."
+                      : null
+                  }
                 />
               </section>
             </>

@@ -53,6 +53,12 @@
 		//   wrangler secret put DARAJA_CALLBACK_TOKEN   (16+ random chars: openssl rand -hex 24)
 		//   wrangler secret put EMAIL_API_URL
 		//   wrangler secret put EMAIL_API_KEY
+		//   wrangler secret put PAYSTACK_SECRET_KEY     (sk_test_... or sk_live_...)
+		// Card payments (Paystack) appear at checkout only when PAYSTACK_SECRET_KEY
+		// is set, for carts in KES or USD. In the Paystack dashboard (Settings >
+		// API Keys & Webhooks) set the webhook URL to
+		//   https://maktabahruhayn.com/api/paystack/webhook
+		// The callback URL is sent with each payment, so it needs no setting.
 		// Set EMAIL_API_URL and EMAIL_API_KEY on both storefront and admin for
 		// transactional order emails. SMTP_FROM may be set as a Worker variable.
 		// A provider with no credentials is simply not offered at checkout.

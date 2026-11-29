@@ -11,7 +11,7 @@ export type PlaceOrderInput = {
    */
   idempotencyKey: string
   email: string
-  payment: { provider: "mpesa" | "manual"; reference?: string | null; status?: "authorized" | "captured" }
+  payment: { provider: "mpesa" | "manual" | "paystack"; reference?: string | null; status?: "authorized" | "captured" }
   shippingMethod?: { name: string; provider: string; amountMinor: number } | null
   /**
    * The money is already taken: place the order even if stock ran out in the
@@ -353,7 +353,7 @@ export async function finalizePaidCart(
   db: D1,
   input: {
     cartId: string
-    provider: "mpesa" | "manual"
+    provider: "mpesa" | "manual" | "paystack"
     reference: string
     /** What the provider says was paid, in our minor units. */
     paidMinor: number
@@ -525,7 +525,7 @@ export type PendingPayment = {
  */
 export async function recordPendingPayment(
   db: D1,
-  input: { cartId: string; provider: "mpesa"; reference: string; amountMinor: number; currency: string }
+  input: { cartId: string; provider: "mpesa" | "paystack"; reference: string; amountMinor: number; currency: string }
 ): Promise<void> {
   // The conflict target repeats the partial index's WHERE, without which
   // SQLite refuses the upsert outright.
@@ -687,7 +687,7 @@ export async function findPendingPayment(
 export async function settlePayment(
   db: D1,
   input: {
-    provider: "mpesa"
+    provider: "mpesa" | "paystack"
     reference: string
     status: "captured" | "failed"
     /** Kept with the row; an M-Pesa receipt number travels in here. */

@@ -19,6 +19,7 @@ import {
   manualMpesaStatus,
   mpesaCheckoutStatus,
   startMpesaCheckout,
+  startPaystackCheckout,
   summarizeCart,
   updateCartAddress,
   updateLine,
@@ -261,6 +262,7 @@ export type PaymentStart =
   | { kind: "done"; orderId: string }
   | { kind: "submitted"; alreadyPending: boolean }
   | { kind: "mpesa" }
+  | { kind: "redirect"; url: string }
 
 async function prepare(optionId: string, providerId: string) {
   if (await activeMpesaCheckout()) {
@@ -320,6 +322,12 @@ export async function startPaymentAction(input: {
       if (limited) return { kind: "error", error: limited }
       await startMpesaCheckout(input.phone)
       return { kind: "mpesa" }
+    }
+
+    if (input.providerId === "paystack") {
+      const limited = await throttle("card", LIMITS.card.ip)
+      if (limited) return { kind: "error", error: limited }
+      return { kind: "redirect", url: await startPaystackCheckout() }
     }
 
     return { kind: "error", error: "Choose a payment method." }

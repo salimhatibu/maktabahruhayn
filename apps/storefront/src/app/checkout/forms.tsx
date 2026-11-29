@@ -164,6 +164,7 @@ export function DeliveryPaymentForm({
   manualPaymentPending,
   mpesaPaymentPending,
   defaultPhone,
+  cardNotice,
 }: {
   options: ShippingOption[]
   payments: PaymentChoice[]
@@ -174,6 +175,8 @@ export function DeliveryPaymentForm({
   manualPaymentPending: boolean
   mpesaPaymentPending: boolean
   defaultPhone: string
+  /** Shown when card payment exists but not in this cart's currency. */
+  cardNotice?: string | null
 }) {
   const router = useRouter()
   const { optionId, setOptionId, total } = useShippingSelection()
@@ -294,6 +297,9 @@ export function DeliveryPaymentForm({
         setStage({ name: "submitted" })
       } else if (result.kind === "mpesa") {
         setStage({ name: "mpesa", review: false })
+      } else if (result.kind === "redirect") {
+        // Paystack's own page; the shopper comes back to /api/paystack/callback.
+        window.location.assign(result.url)
       }
     })
 
@@ -387,6 +393,20 @@ export function DeliveryPaymentForm({
                   </small>
                 </div>
               ) : null}
+              {payment.id === "paystack" && providerId === payment.id ? (
+                <div className="choice-extra card-pay">
+                  <span className="card-brands" aria-label="Visa, Mastercard and American Express accepted">
+                    <span>VISA</span>
+                    <span>Mastercard</span>
+                    <span>AMEX</span>
+                  </span>
+                  <small>
+                    {total === null
+                      ? "Choose a delivery option before paying."
+                      : `You will pay ${formatMoney(total, currency)} on Paystack's secure page, then return here.`}
+                  </small>
+                </div>
+              ) : null}
               {payment.id === "manual_mpesa" && providerId === payment.id ? (
                 <div className="choice-extra">
                   <div className="mpesa-payment-details">
@@ -430,9 +450,10 @@ export function DeliveryPaymentForm({
               ) : null}
             </div>
           ))
-        ) : (
+        ) : cardNotice ? null : (
           <p className="muted">No payment methods are configured for this region.</p>
         )}
+        {cardNotice ? <p className="muted card-notice">{cardNotice}</p> : null}
       </fieldset>
 
       <button type="submit" className="btn btn-primary btn-block" disabled={pending || !options.length || !payments.length}>
@@ -440,6 +461,8 @@ export function DeliveryPaymentForm({
           ? "Please wait…"
           : providerId === "pp_daraja_daraja"
               ? "Send M-Pesa prompt"
+              : providerId === "paystack"
+              ? "Pay by card"
               : providerId === "manual_mpesa"
               ? "Submit M-Pesa message"
               : "Place Order"}

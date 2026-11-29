@@ -7,6 +7,14 @@ import { useRouter } from "next/navigation"
 import { use, useState } from "react"
 import { api, dateTime, money, useApi } from "@/lib/api"
 
+/** How each payment provider is named to staff. */
+const PAYMENT_METHODS: Record<string, string> = {
+  mpesa: "M-Pesa",
+  manual: "M-Pesa (manual)",
+  paystack: "Card (Paystack)",
+  stripe: "Card (Stripe, old)",
+}
+
 type Item = {
   id: string
   product_title: string
@@ -404,7 +412,7 @@ export default function OrderPage({ params }: { params: Promise<{ id: string }> 
               order.payments.map((payment) => (
                 <div key={payment.id} className="txt-compact-small flex items-center justify-between">
                   <span>
-                    {payment.provider}
+                    {PAYMENT_METHODS[payment.provider] || payment.provider}
                     {payment.reference ? (
                       <Text size="xsmall" className="text-ui-fg-subtle">
                         {payment.reference}

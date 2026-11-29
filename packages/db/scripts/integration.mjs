@@ -169,6 +169,33 @@ await esbuild.build({
 })
 const presenceRoute = await import(path.join(work, "presence-route.mjs"))
 
+await esbuild.build({
+  entryPoints: [path.join(root, "apps/storefront/src/app/api/paystack/webhook/route.ts")],
+  bundle: true,
+  format: "esm",
+  platform: "neutral",
+  mainFields: ["module", "main"],
+  outfile: path.join(work, "paystack-webhook.mjs"),
+  plugins: [{
+    name: "paystack-webhook-test-bindings",
+    setup(build) {
+      build.onResolve({ filter: /^(next\/server|@\/lib\/db|@\/lib\/order-notifications|@\/lib\/payments)$/ }, (args) => ({ path: args.path, namespace: "paystack-test" }))
+      build.onLoad({ filter: /.*/, namespace: "paystack-test" }, (args) => ({
+        contents: args.path === "next/server"
+          ? `export const NextResponse = { json: (body, init) => Response.json(body, init) }`
+          : args.path === "@/lib/db"
+            ? `export async function db() { return globalThis.__paystackTestDb }`
+            : args.path === "@/lib/payments"
+              ? `export function paystackSecret() { return globalThis.__paystackSecret || null }`
+              : `export async function notifyConfirmedOrder(_db, orderId) { (globalThis.__paystackNotified ||= []).push(orderId) }`,
+        loader: "js",
+      }))
+    },
+  }],
+  logLevel: "warning",
+})
+const paystackWebhook = await import(path.join(work, "paystack-webhook.mjs"))
+
 const mpesaConfig = {
   consumerKey: "test-key",
   consumerSecret: "test-secret",
@@ -1648,6 +1675,134 @@ await test("failed order emails record why, and the hourly job retries recent on
     for (const id of [exhausted, old, cancelled]) assert.equal((await state(id)).status, "failed", id)
   } finally {
     globalThis.fetch = originalFetch
+  }
+})
+
+/* --------------------------------------------------------------- paystack */
+const PAYSTACK_SECRET = "sk_test_integration0000000000000000"
+async function paystackCart(currency = "kes") {
+  const cartId = await cartWith([[A.variant_id, 1]], { currency })
+  const cart = await lib.getCart(db, cartId)
+  const reference = lib.paystack.paystackReference(lib.newId("card"))
+  await lib.beginPaystackPayment(db, { cartId, reference, amountMinor: cart.totals.totalMinor, currency: cart.currency })
+  return { cartId, cart, reference }
+}
+const tx = (reference, amountMinor, currency, status = "success") => ({ reference, status, amountMinor, currency, paidAt: null, channel: "card", card: null })
+async function signed(body) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(PAYSTACK_SECRET), { name: "HMAC", hash: "SHA-512" }, false, ["sign"])
+  return [...new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body)))].map((b) => b.toString(16).padStart(2, "0")).join("")
+}
+
+await test("Paystack webhook signatures are checked with HMAC-SHA512 of the secret key", async () => {
+  const body = JSON.stringify({ event: "charge.success", data: { reference: "mr-x" } })
+  const signature = await signed(body)
+  assert.equal(await lib.paystack.verifyWebhookSignature(PAYSTACK_SECRET, body, signature), true)
+  assert.equal(await lib.paystack.verifyWebhookSignature(PAYSTACK_SECRET, body, signature.toUpperCase()), true)
+  assert.equal(await lib.paystack.verifyWebhookSignature(PAYSTACK_SECRET, body + " ", signature), false)
+  assert.equal(await lib.paystack.verifyWebhookSignature("sk_test_other", body, signature), false)
+  assert.equal(await lib.paystack.verifyWebhookSignature(PAYSTACK_SECRET, body, null), false)
+  assert.equal(await lib.paystack.verifyWebhookSignature(PAYSTACK_SECRET, body, signature.slice(0, -2)), false)
+  assert.match(lib.paystack.paystackReference("card_abc123"), /^mr-card-abc123$/)
+})
+
+await test("a verified Paystack payment becomes one captured order, however often it is confirmed", async () => {
+  const { cartId, cart, reference } = await paystackCart("kes")
+  const first = await lib.confirmPaystackTransaction(db, tx(reference, cart.totals.totalMinor, "kes"))
+  assert.equal(first.ok, true, JSON.stringify(first))
+  const again = await lib.confirmPaystackTransaction(db, tx(reference, cart.totals.totalMinor, "kes"))
+  assert.equal(again.ok, true)
+  assert.equal(again.orderId, first.orderId)
+  const order = await one(`SELECT payment_status, total_minor, currency_code FROM "order" WHERE id = ?1`, first.orderId)
+  assert.deepEqual({ ...order }, { payment_status: "captured", total_minor: cart.totals.totalMinor, currency_code: "kes" })
+  const payments = await db.prepare(`SELECT provider, status, reference, order_id FROM payment WHERE cart_id = ?1`).bind(cartId).all()
+  assert.equal(payments.results.length, 1)
+  assert.deepEqual({ ...payments.results[0] }, { provider: "paystack", status: "captured", reference, order_id: first.orderId })
+  assert.equal((await one(`SELECT COUNT(*) AS n FROM "order" WHERE id = ?1`, first.orderId)).n, 1)
+})
+
+await test("Paystack payments in the wrong amount or currency, unpaid or unknown, never become orders", async () => {
+  const { cartId, cart, reference } = await paystackCart("usd")
+  const orders = async () => (await one(`SELECT completed_order_id FROM cart WHERE id = ?1`, cartId)).completed_order_id
+  assert.equal((await lib.confirmPaystackTransaction(db, tx(reference, cart.totals.totalMinor - 1, "usd"))).reason, "payment_mismatch")
+  assert.equal((await lib.confirmPaystackTransaction(db, tx(reference, cart.totals.totalMinor + 500, "usd"))).reason, "payment_mismatch")
+  assert.equal((await lib.confirmPaystackTransaction(db, tx(reference, cart.totals.totalMinor, "kes"))).reason, "payment_mismatch")
+  assert.equal(await orders(), null)
+  assert.equal((await one(`SELECT status FROM payment WHERE reference = ?1`, reference)).status, "pending")
+  assert.equal((await lib.confirmPaystackTransaction(db, tx(reference, cart.totals.totalMinor, "usd", "ongoing"))).reason, "not_paid")
+  assert.equal((await lib.confirmPaystackTransaction(db, tx("mr-not-ours", cart.totals.totalMinor, "usd"))).reason, "unknown_reference")
+  assert.equal((await lib.confirmPaystackTransaction(db, tx(reference, cart.totals.totalMinor, "usd", "abandoned"))).reason, "not_paid")
+  assert.equal((await one(`SELECT status FROM payment WHERE reference = ?1`, reference)).status, "failed")
+  assert.equal(await orders(), null)
+
+  // Growing the cart after starting payment: the old payment no longer covers it.
+  const grown = await paystackCart("kes")
+  await lib.addLine(db, grown.cartId, B.variant_id, 1, "kes")
+  const result = await lib.confirmPaystackTransaction(db, tx(grown.reference, grown.cart.totals.totalMinor, "kes"))
+  assert.equal(result.ok, false)
+  assert.equal(result.reason, "amount_mismatch")
+})
+
+await test("a card payment cannot start while an M-Pesa prompt is in flight for the cart", async () => {
+  const cartId = await cartWith([[A.variant_id, 1]], { currency: "kes" })
+  const attempt = await lib.beginMpesaCheckout(db, cartId, "254712345678")
+  assert.ok(attempt)
+  await assert.rejects(
+    lib.beginPaystackPayment(db, { cartId, reference: "mr-blocked", amountMinor: 100, currency: "kes" }),
+    /M-Pesa payment is being processed/
+  )
+})
+
+await test("the Paystack webhook needs a valid signature, verifies with Paystack and places the order once", async () => {
+  const originalFetch = globalThis.fetch
+  globalThis.__paystackTestDb = db
+  globalThis.__paystackSecret = PAYSTACK_SECRET
+  globalThis.__paystackNotified = []
+  try {
+    const { cart, reference } = await paystackCart("kes")
+    let paidMinor = cart.totals.totalMinor
+    let verified = 0
+    globalThis.fetch = async (url, init) => {
+      assert.equal(url, `https://api.paystack.co/transaction/verify/${reference}`)
+      assert.equal(init.headers.Authorization, `Bearer ${PAYSTACK_SECRET}`)
+      verified++
+      return Response.json({ status: true, data: { reference, status: "success", amount: paidMinor, currency: "KES", channel: "card" } })
+    }
+    const post = async (body, signature) => paystackWebhook.POST(new Request("https://shop.example/api/paystack/webhook", {
+      method: "POST",
+      body,
+      headers: signature ? { "x-paystack-signature": signature } : {},
+    }))
+    const body = JSON.stringify({ event: "charge.success", data: { reference, amount: 1 } })
+    assert.equal((await post(body, null)).status, 401)
+    assert.equal((await post(body, "00".repeat(64))).status, 401)
+    assert.equal(verified, 0)
+
+    // The webhook's own amount is ignored; Paystack's verification decides.
+    assert.equal((await post(body, await signed(body))).status, 200)
+    assert.equal((await post(body, await signed(body))).status, 200)
+    assert.equal(verified, 2)
+    assert.equal(globalThis.__paystackNotified.length, 2)
+    assert.equal(new Set(globalThis.__paystackNotified).size, 1)
+    const order = await one(`SELECT COUNT(*) AS n FROM payment WHERE reference = ?1 AND status = 'captured' AND order_id IS NOT NULL`, reference)
+    assert.equal(order.n, 1)
+
+    // Other events are acknowledged and ignored; a failing verification asks Paystack to retry.
+    const other = JSON.stringify({ event: "transfer.success", data: { reference } })
+    assert.equal((await post(other, await signed(other))).status, 200)
+    const second = await paystackCart("kes")
+    paidMinor = 1
+    globalThis.fetch = async () => new Response("down", { status: 502 })
+    const retry = JSON.stringify({ event: "charge.success", data: { reference: second.reference } })
+    assert.equal((await post(retry, await signed(retry))).status, 503)
+    assert.equal((await one(`SELECT completed_order_id FROM cart WHERE id = ?1`, second.cartId)).completed_order_id, null)
+
+    globalThis.__paystackSecret = null
+    assert.equal((await post(body, await signed(body))).status, 503)
+  } finally {
+    globalThis.fetch = originalFetch
+    delete globalThis.__paystackTestDb
+    delete globalThis.__paystackSecret
+    delete globalThis.__paystackNotified
   }
 })
 
