@@ -1,4 +1,4 @@
-import { mpesa, type MpesaConfig } from "@maktabah/db"
+import { mpesa, paystack, type MpesaConfig } from "@maktabah/db"
 
 /**
  * Provider configuration, read at request time from the Worker's variables
@@ -19,4 +19,10 @@ export function mpesaConfig(): MpesaConfig | null {
   return mpesa.mpesaConfigured(config) ? config : null
 }
 
-export { mpesa }
+/** The Paystack secret key, or null when card payments are not set up. */
+export function paystackSecret(): string | null {
+  const key = (process.env.PAYSTACK_SECRET_KEY || "").trim()
+  return /^sk_(test|live)_[A-Za-z0-9]+$/.test(key) ? key : null
+}
+
+export { mpesa, paystack }

@@ -56,6 +56,7 @@ export const LIMITS = {
   login: { ip: { limit: 60, windowSeconds: 900 }, key: { limit: 8, windowSeconds: 900 } },
   register: { ip: { limit: 20, windowSeconds: 3600 } },
   promo: { ip: { limit: 30, windowSeconds: 600 } },
+  card: { ip: { limit: 20, windowSeconds: 900 } },
   stk: { ip: { limit: 20, windowSeconds: 900 }, key: { limit: 5, windowSeconds: 900 } },
   manualMpesa: { ip: { limit: 10, windowSeconds: 900 } },
   review: { ip: { limit: 30, windowSeconds: 3600 }, key: { limit: 5, windowSeconds: 3600 } },

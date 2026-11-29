@@ -188,10 +188,32 @@ avoid that. On Cloudflare Workers Builds, set the project's **root directory**
 to `apps/storefront`, or leave it at the repo root and use
 `pnpm storefront:cf:build` and `pnpm storefront:cf:deploy` as the commands.
 
+### Card payments (Paystack)
+
+Card payments (Visa, Mastercard, Amex, from any country) go through Paystack.
+The shopper pays on Paystack's own page, so no card details reach this site.
+They are offered at checkout for carts in KES or USD whenever the storefront
+Worker has the secret key; shoppers in other currencies are asked to switch.
+
+1. In the Paystack dashboard, Settings > API Keys & Webhooks, copy the
+   **secret** key (`sk_test_...` while testing, `sk_live_...` to go live).
+2. Set it on the storefront Worker only:
+   `cd apps/storefront && npx wrangler secret put PAYSTACK_SECRET_KEY`
+3. On the same Paystack page, set the **Webhook URL** to
+   `https://maktabahruhayn.com/api/paystack/webhook`.
+
+The public key is not used. After paying, Paystack sends the shopper back to
+`/api/paystack/callback`; the webhook covers shoppers who close the tab.
+Either way the transaction is verified with Paystack (amount, currency and
+reference against what was recorded when payment started) before
+`finalizePaidCart` creates the order, so emails, digital delivery and
+Ta'aruf Cards work exactly as for M-Pesa. A paid amount that does not match
+is kept for review instead of becoming an order.
+
 ### M-Pesa setup and recovery
 
-M-Pesa STK push is the only new checkout payment method, and is available for
-Kenyan-shilling carts only. Other regions cannot currently pay at checkout.
+M-Pesa STK push is available for Kenyan-shilling carts. Card payments
+(Paystack, above) cover KES and USD carts.
 Historical card payments remain in the database; the card webhook has been
 removed, so previously started card payments will not be finalized by it.
 

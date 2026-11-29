@@ -3,7 +3,9 @@ import {
   addLine as dbAddLine,
   applyPromotion as dbApplyPromotion,
   beginMpesaCheckout,
+  beginPaystackPayment,
   cancelUnsentMpesaCheckout,
+  confirmPaystackTransaction,
   CartError,
   convert,
   createCart,
@@ -17,12 +19,14 @@ import {
   listShippingOptions as dbListShippingOptions,
   latestMpesaCheckout,
   markMpesaCheckoutSent,
+  newId,
   recordManualMpesaSubmission,
   reviewMpesaCheckout,
   removeLine as dbRemoveLine,
   repriceCart,
   setCartFields,
   setMpesaCheckoutAmount,
+  settlePayment,
   STANDARD_SHIPPING_ID,
   toMajor,
   toMinor,
@@ -32,9 +36,9 @@ import {
 } from "@maktabah/db"
 import { resolveRegion } from "@maktabah/shared"
 import { getAuthToken } from "./auth"
-import { AFFILIATE_COOKIE, CART_COOKIE, LAST_ORDER_COOKIE, mediaUrl } from "./config"
+import { AFFILIATE_COOKIE, CART_COOKIE, LAST_ORDER_COOKIE, mediaUrl, siteUrl } from "./config"
 import { db } from "./db"
-import { mpesa, mpesaConfig } from "./payments"
+import { mpesa, mpesaConfig, paystack, paystackSecret } from "./payments"
 import { currentRegion } from "./region-context"
 import { notifyConfirmedOrder } from "./order-notifications"
 
@@ -499,6 +503,15 @@ const PAYMENT_LABELS: Record<string, Omit<PaymentChoice, "id">> = {
     label: "M-Pesa",
     hint: "Pay using your M-Pesa app, then paste the confirmation message for manual verification.",
   },
+  paystack: {
+    label: "Card (Visa, Mastercard, Amex)",
+    hint: "Pay securely on Paystack's page. Cards from any country are accepted.",
+  },
+}
+
+/** Whether card payment works for this cart's currency (a Kenyan Paystack account charges KES or USD). */
+export function cardCurrencySupported(currency: string) {
+  return (paystack.PAYSTACK_CURRENCIES as readonly string[]).includes(currency.toLowerCase())
 }
 
 /** Payment methods the shopper's region offers, from configuration. */
@@ -507,6 +520,7 @@ export async function listPaymentChoices(): Promise<PaymentChoice[]> {
   const currency = cart?.currency_code || region.currency
   const ids = [
     ...(region.mpesa && currency.toLowerCase() === "kes" && mpesaConfig() ? ["pp_daraja_daraja"] : []),
+    ...(paystackSecret() && cardCurrencySupported(currency) ? ["paystack"] : []),
   ]
   return ids.map((id) => ({ id, ...PAYMENT_LABELS[id] }))
 }
@@ -596,6 +610,75 @@ export async function mpesaCheckoutStatus(): Promise<
     return { kind: "review" }
   }
   return { kind: "pending" }
+}
+
+/**
+ * Starts a card payment: records the attempt against the cart for exactly
+ * the current total, then asks Paystack for its payment page. Returns the
+ * page to send the shopper to.
+ */
+export async function startPaystackCheckout(): Promise<string> {
+  const secret = paystackSecret()
+  if (!secret) throw new CartError("Card payments are unavailable right now.")
+  const id = await cartId()
+  if (!id) throw new CartError("Your cart has expired. Please add your books again.")
+  const database = await db()
+  const row = await dbGetCart(database, id)
+  if (!row) throw new CartError("Your cart has expired. Please add your books again.")
+  if (!cardCurrencySupported(row.currency)) {
+    throw new CartError("Card payments are available in Kenyan shillings or US dollars. Please switch your currency.")
+  }
+  const problem = notReadyForPayment(toCart(row))
+  if (problem) throw new CartError(problem)
+  if (!row.email) throw new CartError("Add your email address first.")
+
+  const reference = paystack.paystackReference(newId("card"))
+  try {
+    await beginPaystackPayment(database, { cartId: id, reference, amountMinor: row.totals.totalMinor, currency: row.currency })
+  } catch (error) {
+    if (/M-Pesa payment is being processed/.test(String(error))) {
+      throw new CartError("An M-Pesa payment is already being processed. Please wait or contact us.")
+    }
+    throw error
+  }
+  try {
+    const page = await paystack.initializeTransaction(secret, {
+      email: row.email,
+      amountMinor: row.totals.totalMinor,
+      currency: row.currency,
+      reference,
+      callbackUrl: `${siteUrl()}/api/paystack/callback`,
+      metadata: { cart_id: id, cancel_action: `${siteUrl()}/checkout?step=delivery` },
+    })
+    return page.authorizationUrl
+  } catch (error) {
+    console.error("Paystack could not start a payment", reference, error)
+    await settlePayment(database, { provider: "paystack", reference, status: "failed" })
+    throw new CartError("Card payment is unavailable right now. Please try again or pay with M-Pesa.")
+  }
+}
+
+/** Applies Paystack's verdict for a reference and, when paid, hands this browser its order. */
+export async function completePaystackReturn(reference: string): Promise<CompleteResult> {
+  const secret = paystackSecret()
+  if (!secret) return { type: "error", message: "Card payments are unavailable right now." }
+  const database = await db()
+  let tx
+  try {
+    tx = await paystack.verifyTransaction(secret, reference)
+  } catch (error) {
+    console.error("Paystack verification failed", reference, error)
+    return { type: "pending", message: "We are still confirming your card payment." }
+  }
+  const result = await confirmPaystackTransaction(database, tx)
+  if (result.ok) return orderPlaced(result.orderId)
+  if (result.reason === "not_paid") {
+    return tx.status === "ongoing" || tx.status === "pending" || tx.status === "processing" || tx.status === "queued"
+      ? { type: "pending", message: "We are still confirming your card payment." }
+      : { type: "error", message: "The card payment was not completed. You can try again." }
+  }
+  console.error("Paystack payment could not become an order", reference, result)
+  return { type: "error", message: "We received your card payment but could not finish the order automatically. We will contact you." }
 }
 
 export async function hasUnresolvedManualMpesaPayment(): Promise<boolean> {
