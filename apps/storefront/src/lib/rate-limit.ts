@@ -62,6 +62,9 @@ export const LIMITS = {
   newsletter: { ip: { limit: 20, windowSeconds: 3600 } },
   orderLookup: { ip: { limit: 30, windowSeconds: 600 } },
   stockAlert: { ip: { limit: 20, windowSeconds: 3600 } },
+  // A tab beats about twice a minute. Kenyan carriers share one address
+  // among many subscribers, so this only stops one machine spraying requests.
+  presence: { ip: { limit: 20, windowSeconds: 60 } },
   verifyEmail: { ip: { limit: 30, windowSeconds: 3600 }, key: { limit: 5, windowSeconds: 3600 } },
   // Saves are debounced in the viewer, so a reader rarely makes more than a few a minute.
   cardProgress: { ip: { limit: 600, windowSeconds: 600 }, key: { limit: 120, windowSeconds: 600 } },

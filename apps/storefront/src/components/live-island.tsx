@@ -10,6 +10,9 @@ function useLiveCount() {
   const timer = useRef<number | null>(null)
 
   useEffect(() => {
+    // Automated browsers (Playwright, Puppeteer, Selenium, most AI agents)
+    // say so here; they are not people browsing.
+    if (navigator.webdriver) return
     let stopped = false
     const beat = async () => {
       // A hidden tab is not a visitor looking at the shop.
@@ -62,9 +65,10 @@ export function LiveIsland() {
     previous.current = live
   }, [live])
 
-  // Nothing is claimed until the first beat answers.
-  const ready = shown !== null
-  const label = shown === 1 ? "You are browsing" : `${shown} people browsing`
+  // Nothing is claimed until the first beat answers, and a visitor alone on
+  // the shop sees no badge rather than a count of themselves.
+  const ready = shown !== null && shown >= 2
+  const label = `${shown} people browsing`
 
   return (
     <div className="live-island-rail" aria-hidden={!ready}>
@@ -76,7 +80,7 @@ export function LiveIsland() {
       >
         <span className="live-island-dot" aria-hidden="true" />
         <span className="live-island-count">{ready ? shown : ""}</span>
-        <span className="live-island-text">{shown === 1 ? "browsing" : "browsing now"}</span>
+        <span className="live-island-text">browsing now</span>
       </div>
     </div>
   )

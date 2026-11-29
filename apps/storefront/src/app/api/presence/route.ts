@@ -1,51 +1,49 @@
 import { NextResponse, type NextRequest } from "next/server"
+import { isAutomatedClient, isCrossSite, recordPresence } from "@maktabah/db"
 import { db } from "@/lib/db"
+import { LIMITS, throttle } from "@/lib/rate-limit"
 
 /**
  * POST /api/presence — heartbeat, and the count of people on the site.
  *
- * Each browser keeps one row, refreshed on every beat. A row counts while it
- * is fresher than WINDOW, so someone who closes the tab drops out on their
- * own without needing a goodbye that a closing browser may never send.
+ * Only a page on this site, in a browser that does not announce itself as a
+ * bot or automation, is recorded. A browser counts from its second heartbeat
+ * with the same cookie (see recordPresence), so one-off requests and clients
+ * that drop cookies never inflate the figure. A refused request gets an empty
+ * response; the badge then keeps what it had, or stays hidden.
  */
 const COOKIE = "mr_presence"
-/** A row counts as live for this long after its last beat. */
-const WINDOW = 70
-/** Sweeping on every beat would write far more than it saves. */
-const SWEEP_CHANCE = 0.1
-const SWEEP_AFTER = 60 * 30
+
+const nothing = (status: number) => new NextResponse(null, { status, headers: { "Cache-Control": "no-store" } })
 
 export async function POST(request: NextRequest) {
-  const now = Math.floor(Date.now() / 1000)
+  if (isAutomatedClient(request.headers.get("user-agent"))) {
+    return nothing(204)
+  }
+  if (
+    isCrossSite({
+      origin: request.headers.get("origin"),
+      host: request.headers.get("host"),
+      secFetchSite: request.headers.get("sec-fetch-site"),
+    })
+  ) {
+    return nothing(403)
+  }
+  if (await throttle("presence", LIMITS.presence.ip)) {
+    return nothing(429)
+  }
+
   const existing = request.cookies.get(COOKIE)?.value
   const token = /^[A-Za-z0-9_-]{16,64}$/.test(existing || "") ? (existing as string) : crypto.randomUUID()
 
-  let live = 1
+  let live: number | null = null
   try {
-    const d = await db()
-    await d
-      .prepare(
-        `INSERT INTO presence (token, last_seen) VALUES (?1, ?2)
-         ON CONFLICT (token) DO UPDATE SET last_seen = excluded.last_seen`
-      )
-      .bind(token, now)
-      .run()
-
-    const row = await d
-      .prepare(`SELECT COUNT(*) AS n FROM presence WHERE last_seen > ?1`)
-      .bind(now - WINDOW)
-      .first<{ n: number }>()
-    live = Math.max(1, Number(row?.n || 1))
-
-    if (Math.random() < SWEEP_CHANCE) {
-      await d.prepare(`DELETE FROM presence WHERE last_seen < ?1`).bind(now - SWEEP_AFTER).run()
-    }
+    live = await recordPresence(await db(), token)
   } catch {
     // The island is decoration: a database hiccup must not surface as an error.
-    live = 1
   }
 
-  const response = NextResponse.json({ live })
+  const response = NextResponse.json({ live }, { headers: { "Cache-Control": "no-store" } })
   response.cookies.set(COOKIE, token, {
     path: "/",
     httpOnly: true,

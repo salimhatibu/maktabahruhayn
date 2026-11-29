@@ -140,6 +140,35 @@ await esbuild.build({
 })
 const digitalRoute = await import(path.join(work, "digital-route.mjs"))
 
+await esbuild.build({
+  entryPoints: [path.join(root, "apps/storefront/src/app/api/presence/route.ts")],
+  bundle: true,
+  format: "esm",
+  platform: "neutral",
+  mainFields: ["module", "main"],
+  outfile: path.join(work, "presence-route.mjs"),
+  plugins: [{
+    name: "presence-route-test-bindings",
+    setup(build) {
+      build.onResolve({ filter: /^(next\/server|@\/lib\/db|@\/lib\/rate-limit)$/ }, (args) => ({ path: args.path, namespace: "presence-test" }))
+      build.onLoad({ filter: /.*/, namespace: "presence-test" }, (args) => ({
+        contents: args.path === "next/server"
+          ? `export class NextResponse extends Response {
+               constructor(body, init) { super(body, init); this.cookies = { set: (name, value) => this.headers.append("set-cookie", name + "=" + value) } }
+               static json(body, init) { return new NextResponse(JSON.stringify(body), { ...init, headers: { "content-type": "application/json", ...(init?.headers || {}) } }) }
+             }`
+          : args.path === "@/lib/db"
+            ? `export async function db() { return globalThis.__presenceTestDb }`
+            : `export const LIMITS = { presence: { ip: { limit: 20, windowSeconds: 60 } } }
+               export async function throttle(action, perIp) { return globalThis.__presenceThrottle ? globalThis.__presenceThrottle(action, perIp) : null }`,
+        loader: "js",
+      }))
+    },
+  }],
+  logLevel: "warning",
+})
+const presenceRoute = await import(path.join(work, "presence-route.mjs"))
+
 const mpesaConfig = {
   consumerKey: "test-key",
   consumerSecret: "test-secret",
@@ -1470,6 +1499,98 @@ await test("the verification email carries one working link and is logged", asyn
     assert.equal((await lib.verifyEmailToken(db, token)).ok, true)
   } finally {
     globalThis.fetch = originalFetch
+  }
+})
+
+/* --------------------------------------------------------------- presence */
+const BROWSER_UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+function heartbeat({ cookie, ua = BROWSER_UA, origin = "https://shop.example", site = "same-origin" } = {}) {
+  const headers = new Headers({ host: "shop.example" })
+  if (ua) headers.set("user-agent", ua)
+  if (origin) headers.set("origin", origin)
+  if (site) headers.set("sec-fetch-site", site)
+  const request = new Request("https://shop.example/api/presence", { method: "POST", headers })
+  request.cookies = { get: (name) => (cookie && name === "mr_presence" ? { value: cookie } : undefined) }
+  return presenceRoute.POST(request)
+}
+const tokenOf = (response) => /mr_presence=([^;,]+)/.exec(response.headers.get("set-cookie") || "")?.[1]
+
+await test("presence counts a browser from its second heartbeat, and only within the window", async () => {
+  globalThis.__presenceTestDb = db
+  try {
+    await db.prepare(`DELETE FROM presence`).run()
+    const first = await heartbeat()
+    assert.equal((await first.json()).live, 1, "a lone first visit counts only the caller")
+    const a = tokenOf(first)
+    assert.ok(a)
+    // Another browser sees nobody yet: the first one has beaten only once.
+    const other = await heartbeat()
+    assert.equal((await other.json()).live, 1)
+    const b = tokenOf(other)
+    // A's second beat confirms it; B now sees A.
+    assert.equal((await (await heartbeat({ cookie: a })).json()).live, 1)
+    assert.equal((await (await heartbeat({ cookie: b })).json()).live, 2)
+    assert.equal((await (await heartbeat({ cookie: a })).json()).live, 2)
+    // Cookieless requests (scripts, most bots) never accumulate a second beat.
+    for (let i = 0; i < 5; i++) await heartbeat()
+    assert.equal((await (await heartbeat({ cookie: a })).json()).live, 2)
+    // A browser that went quiet drops out after the window.
+    await db.prepare(`UPDATE presence SET last_seen = last_seen - ?2 WHERE token = ?1`).bind(b, lib.PRESENCE_WINDOW + 1).run()
+    assert.equal((await (await heartbeat({ cookie: a })).json()).live, 1)
+  } finally {
+    delete globalThis.__presenceTestDb
+  }
+})
+
+await test("presence ignores bots, automation and other sites, and respects the throttle", async () => {
+  globalThis.__presenceTestDb = db
+  try {
+    await db.prepare(`DELETE FROM presence`).run()
+    const count = async () => (await one(`SELECT COUNT(*) AS n FROM presence`)).n
+    for (const ua of [
+      "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+      "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.2; +https://openai.com/gptbot)",
+      "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0; +claudebot@anthropic.com)",
+      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.0.0 Safari/537.36",
+      "Mozilla/5.0 (Linux; Android 11; moto g power (2022)) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 Chrome-Lighthouse",
+      "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
+      "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot",
+      "curl/8.5.0",
+      "",
+    ]) {
+      const response = await heartbeat({ ua })
+      assert.equal(response.status, 204, ua)
+    }
+    assert.equal(await count(), 0)
+    for (const real of [
+      BROWSER_UA,
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
+      "Mozilla/5.0 (Linux; Android 13; Cubot X30) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36",
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0",
+    ]) {
+      assert.equal(lib.isAutomatedClient(real), false, real)
+    }
+
+    assert.equal((await heartbeat({ origin: "https://evil.example", site: "cross-site" })).status, 403)
+    assert.equal((await heartbeat({ origin: "https://evil.example", site: null })).status, 403)
+    assert.equal((await heartbeat({ origin: null, site: null })).status, 403)
+    assert.equal((await heartbeat({ site: "same-site" })).status, 403)
+    assert.equal(await count(), 0)
+
+    let calls = 0
+    globalThis.__presenceThrottle = (action, perIp) => {
+      calls++
+      assert.equal(action, "presence")
+      assert.equal(perIp.limit, 20)
+      return calls > 2 ? "Too many attempts." : null
+    }
+    assert.equal((await heartbeat()).status, 200)
+    assert.equal((await heartbeat()).status, 200)
+    assert.equal((await heartbeat()).status, 429)
+    assert.equal(await count(), 2)
+  } finally {
+    delete globalThis.__presenceThrottle
+    delete globalThis.__presenceTestDb
   }
 })
 
