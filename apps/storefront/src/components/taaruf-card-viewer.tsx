@@ -22,6 +22,14 @@ const LAST_DECK_KEY = "taaruf-cards:deck"
 
 const pad = (n: number) => String(n).padStart(2, "0")
 
+/** Steps the back's text down for the longest cards, so it never overflows. */
+function backSize(card: Card) {
+  const length = card.question.length + card.when.length + card.tip.length
+  if (length > 210) return "is-long"
+  if (length > 150) return "is-mid"
+  return ""
+}
+
 /** Steps the question down so long ones still fit the card. */
 function questionSize(text: string) {
   if (text.length > 120) return "is-xlong"
@@ -341,18 +349,34 @@ export function TaarufCardViewer({ decks, titles, productHandles, progress, lice
                 <p className="tc-hint">Tap for the tip</p>
                 <p className="tc-license">{license}</p>
               </div>
-              <div className="tc-face tc-back" aria-hidden={!flipped}>
+              <div className={`tc-face tc-back ${backSize(card)}`} aria-hidden={!flipped}>
                 <Watermark text={licensee.name} />
-                <p className="tc-back-kicker">
-                  {pad(card.n)} · {card.section}
-                </p>
-                <p className="tc-back-question">{card.question}</p>
-                <hr className="tc-rule" />
-                <p className="tc-label">When</p>
-                <p className="tc-back-text">{card.when}</p>
-                <p className="tc-label">Tip</p>
-                <p className="tc-back-text">{card.tip}</p>
-                <p className="tc-license">{license}</p>
+                <p className="tc-back-brand">Maktabah Ruhayn</p>
+                <div className="tc-back-tree">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- a fixed decorative image, not worth the optimiser */}
+                  <img src="/taaruf/tree-back.webp" alt="" width={760} height={520} draggable={false} />
+                </div>
+                <div className="tc-back-body">
+                  <p className="tc-back-kicker">
+                    {pad(card.n)} · {card.section}
+                  </p>
+                  <p className="tc-back-question">{card.question}</p>
+                  <div className="tc-back-divider" aria-hidden="true">
+                    <svg viewBox="-1 -6 19 12">
+                      <path d="M0 0 C5 -9 15 -9 17 0 C15 9 5 9 0 0Z" />
+                    </svg>
+                  </div>
+                  <p className="tc-label">When</p>
+                  <p className="tc-back-text">{card.when}</p>
+                  <p className="tc-label">Tip</p>
+                  <p className="tc-back-text">{card.tip}</p>
+                </div>
+                <div className="tc-back-foot">
+                  <span className="tc-back-arabic" lang="ar" dir="rtl">تعارف</span>
+                  <span className="tc-back-script">Ta&lsquo;aruf</span>
+                  <span className="tc-back-deck">Cards · {deck === "him" ? "Him" : "Her"}</span>
+                  <p className="tc-license">{license}</p>
+                </div>
               </div>
             </div>
           </div>

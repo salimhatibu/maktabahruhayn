@@ -5612,15 +5612,7 @@ input[type="radio"] {
   background: linear-gradient(165deg, #fffaf6 0%, #fff1f3 50%, #ffe3ea 100%);
 }
 
-.tc-back {
-  transform: rotateY(180deg);
-  background: radial-gradient(circle at 30% 20%, #ff7096 0%, #f0527a 50%, #e2406a 100%);
-  color: #fff;
-}
 
-.tc-back::after {
-  border-color: rgba(255, 255, 255, 0.45);
-}
 
 .tc-watermark {
   position: absolute;
@@ -5716,48 +5708,11 @@ input[type="radio"] {
   white-space: nowrap;
 }
 
-.tc-back .tc-back-kicker {
-  color: #fff;
-  padding-right: 0;
-}
 
-.tc-back-question {
-  position: relative;
-  margin: 0.8rem 0 0;
-  font-family: var(--font-serif), Georgia, serif;
-  font-size: 1.08rem;
-  font-weight: 600;
-  line-height: 1.3;
-}
 
-.tc-rule {
-  position: relative;
-  width: 3rem;
-  margin: 1rem 0;
-  border: 0;
-  border-top: 1px solid rgba(255, 255, 255, 0.7);
-}
 
-.tc-label {
-  position: relative;
-  margin: 0.4rem 0 0.2rem;
-  font-size: 0.62rem;
-  font-weight: 700;
-  letter-spacing: 0.26em;
-  text-transform: uppercase;
-  opacity: 0.85;
-}
 
-.tc-back-text {
-  position: relative;
-  margin: 0 0 0.6rem;
-  font-size: 0.95rem;
-  line-height: 1.45;
-}
 
-.tc-back .tc-license {
-  margin-top: auto;
-}
 
 .tc-nav {
   display: flex;
@@ -5996,4 +5951,196 @@ input[type="radio"] {
   font-family: var(--font-serif), Georgia, serif;
   font-size: 1.3rem;
   font-weight: 600;
+}
+
+/* Card back (the tip side): the printed deck's deep pink back. */
+.tc-back {
+  transform: rotateY(180deg);
+  align-items: center;
+  padding: 32px 30px 28px;
+  background: radial-gradient(ellipse 70% 45% at 50% 45%, #ff7096 0%, #f0527a 60%, #e2406a 100%);
+  color: #fff;
+  text-align: center;
+}
+
+/* Two white frames: a firm outer line and a fainter inner one; everything
+   on the card sits inside the inner one. */
+.tc-back::after {
+  inset: 13px;
+  border-radius: 10px;
+  border: 1.5px solid rgba(255, 255, 255, 0.9);
+}
+
+.tc-back::before {
+  content: "";
+  position: absolute;
+  inset: 21px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  pointer-events: none;
+}
+
+.tc-back .tc-watermark {
+  color: #fff;
+  opacity: 0.08;
+}
+
+.tc-back-brand {
+  position: relative;
+  flex: none;
+  margin: 0;
+  font-size: 0.56rem;
+  font-weight: 600;
+  letter-spacing: 0.35em;
+  padding-left: 0.35em;
+  text-transform: uppercase;
+}
+
+/* The tree takes what the text leaves, from about 40% of the card down to 18%. */
+.tc-back-tree {
+  position: relative;
+  flex: 1 1 38%;
+  min-height: 18%;
+  max-height: 40%;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.tc-back-tree img {
+  width: auto;
+  height: 100%;
+  max-width: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.tc-back-body {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+}
+
+.tc-back .tc-back-kicker {
+  margin: 0.2rem 0 0;
+  padding: 0;
+  font-size: 0.6rem;
+  font-weight: 600;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.tc-back-question {
+  position: relative;
+  margin: 0.3rem 0 0;
+  font-family: var(--font-serif), Georgia, serif;
+  font-size: 1.12rem;
+  font-style: italic;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.tc-back-divider {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  width: 62%;
+  margin: 0.55rem 0 0.35rem;
+}
+
+.tc-back-divider::before,
+.tc-back-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.8));
+}
+
+.tc-back-divider::after {
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.8), rgba(255, 255, 255, 0));
+}
+
+.tc-back-divider svg {
+  width: 16px;
+  height: 10px;
+  fill: #fff;
+}
+
+.tc-label {
+  position: relative;
+  margin: 0.35rem 0 0.1rem;
+  font-size: 0.56rem;
+  font-weight: 600;
+  letter-spacing: 0.3em;
+  padding-left: 0.3em;
+  text-transform: uppercase;
+  color: #ffd6e1;
+}
+
+.tc-back-text {
+  position: relative;
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+/* Long cards: the tree has already shrunk; then the type steps down a little. */
+.tc-back.is-mid .tc-back-question { font-size: 1.04rem; }
+.tc-back.is-mid .tc-back-text { font-size: 14px; line-height: 1.45; }
+.tc-back.is-long .tc-back-question { font-size: 0.98rem; }
+.tc-back.is-long .tc-back-text { font-size: 13px; line-height: 1.42; }
+
+.tc-back-foot {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-top: auto;
+  padding-top: 0.4rem;
+  line-height: 1;
+}
+
+.tc-back-arabic {
+  font-family: var(--font-arabic), "Amiri", serif;
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: #ebe05c;
+}
+
+.tc-back-script {
+  margin-top: 0.05rem;
+  font-family: var(--font-script), "Great Vibes", cursive;
+  font-size: 34px;
+  line-height: 1.05;
+  color: #fff;
+}
+
+.tc-back-deck {
+  margin-top: 0.15rem;
+  font-size: 0.52rem;
+  font-weight: 600;
+  letter-spacing: 0.4em;
+  padding-left: 0.4em;
+  text-transform: uppercase;
+}
+
+.tc-back .tc-license {
+  margin-top: 0.4rem;
+  font-size: 0.55rem;
+  opacity: 0.7;
+}
+
+/* Narrow phones: slightly smaller type so long cards still fit. */
+@media (max-width: 23rem) {
+  .tc-back { padding: 30px 28px 26px; }
+  .tc-back-script { font-size: 30px; }
+  .tc-back-text { font-size: 14px; }
+  .tc-back.is-long .tc-back-text { font-size: 12.5px; }
 }
