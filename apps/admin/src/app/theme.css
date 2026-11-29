@@ -1085,6 +1085,13 @@ html [tabindex]:focus-visible {
   background: #b7cdba;
 }
 
+.mr-hero-note {
+  margin: 0.6rem 0 0;
+  color: rgba(247, 247, 246, 0.7);
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
 .mr-hero-axis {
   display: flex;
   justify-content: space-between;

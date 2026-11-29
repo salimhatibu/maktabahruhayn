@@ -10,12 +10,17 @@ import {
   Users,
 } from "@medusajs/icons"
 import Link from "next/link"
+import { getSettings, salesSummary, SALE } from "@maktabah/db"
 import { db } from "@/lib/db"
 
 const DAYS = 14
 
-const kes = (minor: number) =>
-  new Intl.NumberFormat("en", { style: "currency", currency: "KES", maximumFractionDigits: 0 }).format(minor / 100)
+const money = (minor: number, currency: string) =>
+  new Intl.NumberFormat("en", {
+    style: "currency",
+    currency: currency.toUpperCase(),
+    maximumFractionDigits: currency.toLowerCase() === "kes" ? 0 : 2,
+  }).format(minor / 100)
 
 const PAYMENT: Record<string, [string, string]> = {
   captured: ["Paid", "ok"],
@@ -31,57 +36,56 @@ const PAYMENT: Record<string, [string, string]> = {
  */
 export default async function DashboardPage() {
   const database = await db()
+  const today = new Date().toISOString().slice(0, 10)
   const since = new Date(Date.now() - (DAYS - 1) * 86_400_000).toISOString().slice(0, 10)
+  const settings = await getSettings<{ reporting?: { currency?: string } }>(database)
+  const currency = (settings.reporting?.currency || "kes").toLowerCase()
 
-  const [totals, daily, recent, lowStock] = await database.batch<Record<string, number | string | null>>([
-    database.prepare(`
-      SELECT
-        (SELECT COUNT(*) FROM "order") AS orders,
-        (SELECT COALESCE(SUM(total_minor), 0) FROM "order" WHERE payment_status = 'captured') AS revenue_minor,
-        (SELECT COUNT(*) FROM "order" WHERE payment_status = 'captured') AS paid_orders,
-        (SELECT COUNT(*) FROM "order" WHERE fulfillment_status = 'not_fulfilled' AND payment_status = 'captured') AS to_fulfil,
-        (SELECT COUNT(*) FROM product WHERE status = 'published' AND deleted_at IS NULL) AS published,
-        (SELECT COUNT(*) FROM product WHERE status != 'published' AND deleted_at IS NULL) AS drafts,
-        (SELECT COUNT(*) FROM customer) AS customers,
-        (SELECT COUNT(*) FROM review WHERE status = 'pending') AS pending_reviews,
-        (SELECT COUNT(*) FROM newsletter_subscriber) AS subscribers,
-        (SELECT COUNT(*) FROM cart WHERE completed_order_id IS NULL) AS open_carts
-    `),
-    database
-      .prepare(
-        `SELECT substr(created_at, 1, 10) AS day, COALESCE(SUM(total_minor), 0) AS revenue_minor
-           FROM "order"
-          WHERE payment_status = 'captured' AND substr(created_at, 1, 10) >= ?
-          GROUP BY day`
-      )
-      .bind(since),
-    database.prepare(
-      `SELECT id, display_id, email, total_minor, currency_code, payment_status, created_at
-         FROM "order" ORDER BY created_at DESC LIMIT 6`
-    ),
-    database.prepare(
-      `SELECT p.id, p.title, v.title AS variant, il.stocked_quantity - il.reserved_quantity AS available
-         FROM inventory_level il
-         JOIN variant v ON v.id = il.variant_id
-         JOIN product p ON p.id = v.product_id
-        WHERE p.deleted_at IS NULL AND v.manage_inventory = 1
-          AND il.stocked_quantity - il.reserved_quantity <= COALESCE(v.low_stock_threshold, 5)
-        ORDER BY available ASC LIMIT 6`
-    ),
+  // The sales figures all come from one helper, so they agree with each other
+  // and with the Orders list: paid, not cancelled or refunded, per currency.
+  const [sales, [totals, recent, lowStock]] = await Promise.all([
+    salesSummary(database, { currency, sinceDay: since, untilDay: today }),
+    database.batch<Record<string, number | string | null>>([
+      database.prepare(`
+        SELECT
+          (SELECT COUNT(*) FROM "order") AS orders,
+          (SELECT COUNT(*) FROM "order" WHERE ${SALE} AND fulfillment_status = 'not_fulfilled') AS to_fulfil,
+          (SELECT COUNT(*) FROM product WHERE status = 'published' AND deleted_at IS NULL) AS published,
+          (SELECT COUNT(*) FROM product WHERE status != 'published' AND deleted_at IS NULL) AS drafts,
+          (SELECT COUNT(*) FROM customer) AS customers,
+          (SELECT COUNT(*) FROM review WHERE status = 'pending') AS pending_reviews,
+          (SELECT COUNT(*) FROM newsletter_subscriber) AS subscribers,
+          (SELECT COUNT(*) FROM cart WHERE completed_order_id IS NULL) AS open_carts
+      `),
+      database.prepare(
+        `SELECT id, display_id, email, total_minor, currency_code, payment_status, created_at
+           FROM "order" ORDER BY created_at DESC LIMIT 6`
+      ),
+      database.prepare(
+        `SELECT p.id, p.title, v.title AS variant, il.stocked_quantity - il.reserved_quantity AS available
+           FROM inventory_level il
+           JOIN variant v ON v.id = il.variant_id
+           JOIN product p ON p.id = v.product_id
+          WHERE p.deleted_at IS NULL AND v.manage_inventory = 1
+            AND il.stocked_quantity - il.reserved_quantity <= COALESCE(v.low_stock_threshold, 5)
+          ORDER BY available ASC LIMIT 6`
+      ),
+    ]),
   ])
 
   const row = totals.results[0] || {}
   const n = (key: string) => Number(row[key] ?? 0)
+  const show = (minor: number) => money(minor, currency)
 
-  const byDay = new Map(daily.results.map((r) => [String(r.day), Number(r.revenue_minor ?? 0)]))
-  const series = Array.from({ length: DAYS }, (_, i) => {
-    const date = new Date(Date.now() - (DAYS - 1 - i) * 86_400_000)
-    const key = date.toISOString().slice(0, 10)
-    return { key, label: date.toLocaleDateString("en-GB", { day: "numeric", month: "short" }), value: byDay.get(key) || 0 }
-  })
+  const series = sales.daily.map((d) => ({
+    key: d.day,
+    label: new Date(`${d.day}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short" }),
+    value: d.revenueMinor,
+  }))
   const peak = Math.max(1, ...series.map((s) => s.value))
-  const fortnight = series.reduce((sum, s) => sum + s.value, 0)
-  const average = n("paid_orders") ? n("revenue_minor") / n("paid_orders") : 0
+  const counted = sales.countedDisplayIds.length
+    ? `Counts orders ${sales.countedDisplayIds.slice(0, 12).map((id) => `#${id}`).join(", ")}${sales.countedDisplayIds.length > 12 ? " and more" : ""}: paid, not cancelled or refunded.`
+    : "No paid orders yet."
 
   const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
 
@@ -121,19 +125,19 @@ export default async function DashboardPage() {
             <h2 id="revenue-title">Captured revenue</h2>
             <span className="mr-hero-chip">All time</span>
           </div>
-          <p className="mr-hero-figure">{kes(n("revenue_minor"))}</p>
+          <p className="mr-hero-figure" title={counted}>{show(sales.revenueMinor)}</p>
           <dl className="mr-hero-stats">
             <div>
               <dt>Paid orders</dt>
-              <dd>{n("paid_orders")}</dd>
+              <dd>{sales.paidOrders}</dd>
             </div>
             <div>
               <dt>Average order</dt>
-              <dd>{kes(average)}</dd>
+              <dd>{show(sales.averageMinor)}</dd>
             </div>
             <div>
               <dt>Last {DAYS} days</dt>
-              <dd>{kes(fortnight)}</dd>
+              <dd>{show(sales.recentMinor)}</dd>
             </div>
           </dl>
           <div className="mr-hero-chart" role="img" aria-label={`Revenue for each of the last ${DAYS} days`}>
@@ -142,7 +146,7 @@ export default async function DashboardPage() {
                 key={s.key}
                 className={i === series.length - 1 ? "is-today" : ""}
                 style={{ height: `${Math.max(4, (s.value / peak) * 100)}%` }}
-                title={`${s.label}: ${kes(s.value)}`}
+                title={`${s.label}: ${show(s.value)}`}
               />
             ))}
           </div>
@@ -150,6 +154,14 @@ export default async function DashboardPage() {
             <span>{series[0].label}</span>
             <span>Today</span>
           </div>
+          <p className="mr-hero-note">
+            {counted}
+            {sales.other.length
+              ? ` Also paid in other currencies, not included above: ${sales.other
+                  .map((o) => `${money(o.revenueMinor, o.currency)} (${o.orders} order${o.orders === 1 ? "" : "s"})`)
+                  .join(", ")}.`
+              : ""}
+          </p>
         </section>
 
         {kpis.map((k) => (
@@ -203,11 +215,7 @@ export default async function DashboardPage() {
                       </span>
                       <span className={`mr-pill mr-pill-${tone}`}>{label}</span>
                       <span className="mr-row-amount">
-                        {new Intl.NumberFormat("en", {
-                          style: "currency",
-                          currency: String(o.currency_code).toUpperCase(),
-                          maximumFractionDigits: 0,
-                        }).format(Number(o.total_minor) / 100)}
+                        {money(Number(o.total_minor), String(o.currency_code))}
                       </span>
                     </Link>
                   </li>

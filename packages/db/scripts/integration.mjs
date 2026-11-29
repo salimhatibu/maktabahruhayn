@@ -1916,6 +1916,54 @@ await test("the reset email carries one working link, and unknown addresses send
   }
 })
 
+/* -------------------------------------------------------------- dashboard */
+await test("dashboard sales count paid orders only, per currency, and every figure agrees", async () => {
+  const today = new Date().toISOString().slice(0, 10)
+  const since = new Date(Date.now() - 13 * 86_400_000).toISOString().slice(0, 10)
+  const summary = () => lib.salesSummary(db, { currency: "kes", sinceDay: since, untilDay: today })
+  const paid = async (currency) => {
+    const cartId = await cartWith([[A.variant_id, 1]], { currency })
+    const cart = await lib.getCart(db, cartId)
+    const reference = `dash_${cartId}`
+    await lib.recordPendingPayment(db, { cartId, provider: "mpesa", reference, amountMinor: cart.totals.totalMinor, currency })
+    await lib.settlePayment(db, { provider: "mpesa", reference, status: "captured" })
+    const placed = await lib.finalizePaidCart(db, { cartId, provider: "mpesa", reference, paidMinor: cart.totals.totalMinor, currency })
+    assert.equal(placed.ok, true, JSON.stringify(placed))
+    return { id: placed.orderId, total: cart.totals.totalMinor, display: placed.displayId }
+  }
+  const before = await summary()
+
+  const kept = await paid("kes")
+  const cancelled = await paid("kes")
+  const refunded = await paid("kes")
+  const deleted = await paid("kes")
+  const dollars = await paid("usd")
+  await db.prepare(`UPDATE "order" SET status = 'cancelled' WHERE id = ?1`).bind(cancelled.id).run()
+  await db.prepare(`UPDATE "order" SET payment_status = 'refunded' WHERE id = ?1`).bind(refunded.id).run()
+  await db.prepare(`DELETE FROM "order" WHERE id = ?1`).bind(deleted.id).run()
+  const after = await summary()
+
+  assert.equal(after.revenueMinor - before.revenueMinor, kept.total, "only the paid, active KES order adds to the KES total")
+  assert.equal(after.paidOrders - before.paidOrders, 1)
+  assert.equal(after.averageMinor, Math.round(after.revenueMinor / after.paidOrders))
+  assert.equal(after.recentMinor - before.recentMinor, kept.total)
+  assert.equal(after.daily.length, 14)
+  assert.equal(after.daily.at(-1).day, today)
+  assert.equal(after.daily.reduce((sum, d) => sum + d.revenueMinor, 0), after.recentMinor)
+  assert.ok(after.countedDisplayIds.includes(kept.display))
+  for (const gone of [cancelled, refunded, deleted, dollars]) assert.ok(!after.countedDisplayIds.includes(gone.display))
+  const usdBefore = before.other.find((o) => o.currency === "usd") || { revenueMinor: 0, orders: 0 }
+  const usdAfter = after.other.find((o) => o.currency === "usd")
+  assert.equal(usdAfter.revenueMinor - usdBefore.revenueMinor, dollars.total, "USD is reported apart, not added to KES")
+  assert.equal(usdAfter.orders - usdBefore.orders, 1)
+  assert.ok(!after.other.some((o) => o.currency === "kes"))
+
+  // The figure matches the same rows the Orders list shows.
+  const listed = await one(`SELECT COALESCE(SUM(total_minor), 0) AS total, COUNT(*) AS n FROM "order" WHERE currency_code = 'kes' AND payment_status = 'captured' AND status != 'cancelled'`)
+  assert.equal(after.revenueMinor, listed.total)
+  assert.equal(after.paidOrders, listed.n)
+})
+
 /* ------------------------------------------------------------- throttling */
 await test("the rate limiter counts per key and blocks past the limit", async () => {
   const key = `t_${Date.now()}`
