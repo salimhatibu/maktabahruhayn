@@ -1,7 +1,9 @@
 import type { Metadata } from "next"
 import Link from "next/link"
+import { cardDecksInOrder } from "@maktabah/db"
 import { OrderDetails } from "@/components/order-details"
 import { getOrder } from "@/lib/auth"
+import { db } from "@/lib/db"
 
 export const metadata: Metadata = { title: "Order Confirmed", robots: { index: false } }
 
@@ -10,6 +12,9 @@ export default async function CheckoutCompletePage({ searchParams }: { searchPar
   // Shown only to the browser that placed it or the account it belongs to;
   // anyone else following this link sees the generic confirmation.
   const order = id ? await getOrder(id) : null
+  const hasCards = order && order.payment_status === "captured" && order.status !== "cancelled"
+    ? (await cardDecksInOrder(await db(), order.id)).length > 0
+    : false
 
   return (
     <main className="wrap section-pad">
@@ -30,6 +35,11 @@ export default async function CheckoutCompletePage({ searchParams }: { searchPar
           <Link href="/books" className="btn btn-primary">
             Continue Shopping
           </Link>
+          {hasCards ? (
+            <Link href="/account/cards" className="btn btn-primary">
+              Open Ta&rsquo;aruf Cards
+            </Link>
+          ) : null}
           <Link href={`/order-status?order=${id || ""}`} className="btn btn-outline">
             Order Status
           </Link>

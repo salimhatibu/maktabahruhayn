@@ -83,6 +83,7 @@ export default async function AccountPage() {
           </a>
         ))}
         <Link href="/wishlist">Wishlist</Link>
+        <Link href="/account/cards">Ta&rsquo;aruf Cards</Link>
       </nav>
 
       <section id="orders" className="panel account-section">
