@@ -13,13 +13,14 @@ import {
   removeCustomerAddress,
   saveCustomerAddress,
   saveProfile,
+  signInAs,
 } from "@/lib/auth"
 import { attachCartToCustomer } from "@/lib/cart"
 import { getCloudflareContext } from "@opennextjs/cloudflare"
-import { createReview, subscribeNewsletter, verifyEmailToken } from "@maktabah/db"
+import { changePassword, createReview, passwordProblem, resetPasswordWithToken, subscribeNewsletter, verifyEmailToken } from "@maktabah/db"
 import { db } from "@/lib/db"
-import { sendVerificationEmail } from "@/lib/email-verification"
-import { LIMITS, throttle } from "@/lib/rate-limit"
+import { sendResetEmail, sendVerificationEmail } from "@/lib/email-verification"
+import { LIMITS, clientIp, throttle } from "@/lib/rate-limit"
 
 export type AccountFormState = { error: string | null; message?: string | null }
 
@@ -490,4 +491,90 @@ export async function verifyEmailAction(_prev: VerifyEmailState, formData: FormD
   }
   revalidatePath("/account", "layout")
   redirect("/account/cards?verified=1")
+}
+
+const RESET_SENT =
+  "If an account exists for that email, we've sent a link to reset your password. It works for one hour. Check your spam folder too."
+
+/**
+ * Sends a reset link. The answer is the same whether or not the address has
+ * an account, and the email is sent after the response so its timing gives
+ * nothing away either.
+ */
+export async function forgotPasswordAction(_prev: AccountFormState, formData: FormData): Promise<AccountFormState> {
+  const email = String(formData.get("email") || "").trim().toLowerCase().slice(0, 254)
+  if (!EMAIL.test(email)) {
+    return { error: "Enter a valid email address." }
+  }
+  const limited = await throttle("password_reset", LIMITS.passwordReset.ip, { ...LIMITS.passwordReset.key, key: email })
+  if (limited) {
+    return { error: limited }
+  }
+  const ip = await clientIp()
+  const send = sendResetEmail(email, ip)
+    .then((result) => {
+      if (!result.ok && result.reason !== "no_account") console.error(`Password reset email not sent: ${result.reason}`)
+    })
+    .catch((error) => console.error("Password reset email failed", error))
+  try {
+    const { ctx } = await getCloudflareContext({ async: true })
+    ctx.waitUntil(send)
+  } catch {
+    await send
+  }
+  return { error: null, message: RESET_SENT }
+}
+
+/** Sets a new password from a reset link, signs this browser in and every other one out. */
+export async function resetPasswordAction(_prev: AccountFormState, formData: FormData): Promise<AccountFormState> {
+  const token = String(formData.get("token") || "").slice(0, 100)
+  const password = String(formData.get("password") || "")
+  if (password !== String(formData.get("confirm") || "")) {
+    return { error: "The two passwords don't match." }
+  }
+  const weak = passwordProblem(password)
+  if (weak) {
+    return { error: weak }
+  }
+  const limited = await throttle("password_reset_use", LIMITS.passwordReset.ip)
+  if (limited) {
+    return { error: limited }
+  }
+  const result = await resetPasswordWithToken(await db(), token, password)
+  if (!result.ok) {
+    return {
+      error:
+        result.reason === "weak"
+          ? result.message || "Choose a stronger password."
+          : result.reason === "expired"
+            ? "This link has expired. Ask for a new one below."
+            : "This link has already been used or is not valid. Ask for a new one below.",
+    }
+  }
+  await signInAs(result.customerId)
+  await attachCartToCustomer().catch(() => undefined)
+  revalidatePath("/", "layout")
+  redirect("/account?password=reset")
+}
+
+/** Changes the password of the signed-in customer, who must know the current one. */
+export async function changePasswordAction(_prev: AccountFormState, formData: FormData): Promise<AccountFormState> {
+  const customer = await getCustomer().catch(() => null)
+  if (!customer) {
+    return { error: "Please sign in again." }
+  }
+  const next = String(formData.get("password") || "")
+  if (next !== String(formData.get("confirm") || "")) {
+    return { error: "The two new passwords don't match." }
+  }
+  const limited = await throttle("password_change", LIMITS.passwordChange.ip, { ...LIMITS.passwordChange.key, key: customer.id })
+  if (limited) {
+    return { error: limited }
+  }
+  const result = await changePassword(await db(), customer.id, {
+    current: String(formData.get("current") || "").slice(0, 200),
+    next,
+    keepSessionToken: await getAuthToken(),
+  })
+  return result.ok ? { error: null, message: "Password changed. You've been signed out on your other devices." } : { error: result.message }
 }

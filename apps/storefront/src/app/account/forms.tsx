@@ -4,10 +4,13 @@ import { keep } from "@/lib/keep-form"
 import { useActionState, useEffect, useState } from "react"
 import { useFormStatus } from "react-dom"
 import {
+  changePasswordAction,
   deleteAddressAction,
+  forgotPasswordAction,
   loginAction,
   registerAction,
   resendVerificationAction,
+  resetPasswordAction,
   saveAddressBookAction,
   setDefaultAddressAction,
   updatePaymentPreferenceAction,
@@ -46,14 +49,24 @@ function Feedback({ state }: { state: AccountFormState }) {
   ) : null
 }
 
-function PasswordField({ autoComplete }: { autoComplete: "current-password" | "new-password" }) {
+function PasswordField({
+  autoComplete,
+  name = "password",
+  label = "Password",
+  hint = true,
+}: {
+  autoComplete: "current-password" | "new-password"
+  name?: string
+  label?: string
+  hint?: boolean
+}) {
   const [show, setShow] = useState(false)
   return (
     <label>
-      Password
+      {label}
       <span className="password-control">
         <input
-          name="password"
+          name={name}
           type={show ? "text" : "password"}
           autoComplete={autoComplete}
           minLength={autoComplete === "new-password" ? 8 : undefined}
@@ -63,7 +76,7 @@ function PasswordField({ autoComplete }: { autoComplete: "current-password" | "n
           {show ? "Hide" : "Show"}
         </button>
       </span>
-      {autoComplete === "new-password" ? <span className="field-hint">At least 8 characters.</span> : null}
+      {autoComplete === "new-password" && hint ? <span className="field-hint">At least 8 characters.</span> : null}
     </label>
   )
 }
@@ -79,6 +92,9 @@ export function LoginForm({ next }: { next: string }) {
         <input name="email" type="email" autoComplete="email" required />
       </label>
       <PasswordField autoComplete="current-password" />
+      <p className="forgot-link">
+        <a href={`/account/forgot?next=${encodeURIComponent(next)}`}>Forgot your password?</a>
+      </p>
       <Submit label="Sign In" pending={pending} />
     </form>
   )
@@ -382,6 +398,57 @@ export function VerifyEmailForm({ token }: { token: string }) {
         </p>
       ) : null}
       <Submit label="Confirm my email" block={false} />
+    </form>
+  )
+}
+
+/** Asks for a reset link. The answer is the same whether or not the address has an account. */
+export function ForgotPasswordForm({ defaultEmail = "" }: { defaultEmail?: string }) {
+  const [state, action, pending] = useActionState(forgotPasswordAction, initial)
+  if (state.message && !state.error) {
+    return (
+      <div className="reset-sent" role="status">
+        <p className="reset-sent-title">Check your email</p>
+        <p>{state.message}</p>
+      </div>
+    )
+  }
+  return (
+    <form action={action} className="stack auth-form">
+      <Feedback state={state} />
+      <label>
+        Email
+        <input name="email" type="email" autoComplete="email" defaultValue={defaultEmail} required />
+      </label>
+      <Submit label="Send reset link" pending={pending} />
+    </form>
+  )
+}
+
+/** Chooses a new password from a reset link. */
+export function ResetPasswordForm({ token }: { token: string }) {
+  const [state, action, pending] = useActionState(resetPasswordAction, initial)
+  return (
+    <form action={action} className="stack auth-form">
+      <Feedback state={state} />
+      <input type="hidden" name="token" value={token} />
+      <PasswordField autoComplete="new-password" label="New password" />
+      <PasswordField autoComplete="new-password" name="confirm" label="Confirm new password" hint={false} />
+      <Submit label="Save new password" pending={pending} />
+    </form>
+  )
+}
+
+/** Changes the password while signed in; the current one is required. */
+export function ChangePasswordForm() {
+  const [state, action, pending] = useActionState(changePasswordAction, initial)
+  return (
+    <form action={action} className="stack auth-form" key={state.message || "change-password"}>
+      <Feedback state={state} />
+      <PasswordField autoComplete="current-password" name="current" label="Current password" />
+      <PasswordField autoComplete="new-password" label="New password" />
+      <PasswordField autoComplete="new-password" name="confirm" label="Confirm new password" hint={false} />
+      <Submit label="Change password" pending={pending} block={false} />
     </form>
   )
 }
