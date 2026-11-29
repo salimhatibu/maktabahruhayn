@@ -467,7 +467,8 @@ export async function resendVerificationAction(): Promise<AccountFormState> {
   if (result.reason === "rate_limited") {
     return { error: "We sent a link a moment ago. Please check your inbox and spam folder, or try again in a minute." }
   }
-  return { error: "We could not send the email right now. Please try again later." }
+  console.error(`Verification email not sent for ${customer.id}: ${result.reason}`)
+  return { error: "We couldn't send the email just now. Please try again in a few minutes, or contact us on WhatsApp." }
 }
 
 export type VerifyEmailState = { error: string | null }
