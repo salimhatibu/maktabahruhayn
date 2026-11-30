@@ -1,4 +1,4 @@
-import type { D1 } from "./client"
+import type { D1, D1Statement } from "./client"
 import { BASE_CURRENCY, convert, convertToBase } from "./money"
 import { getFxRates } from "./catalogue"
 import { newId } from "./writes"
@@ -15,6 +15,8 @@ export type CartLineRow = {
   thumbnail: string | null
   quantity: number
   unitPriceMinor: number
+  /** The price the shopper first saw, when the shop has changed it since. */
+  priceWasMinor: number | null
   subtotalMinor: number
   /** What is actually on the shelf, for the "only 2 left" messages. */
   available: number
@@ -45,6 +47,8 @@ export type CartRow = {
   promotionCode: string | null
   giftNote: string | null
   completedOrderId: string | null
+  /** Books taken out because they are no longer for sale, until the shopper next changes the cart. */
+  removedTitles: string[]
   lines: CartLineRow[]
   requiresShipping: boolean
   totals: CartTotals
@@ -52,9 +56,10 @@ export type CartRow = {
 
 export const DIGITAL_DELIVERY_ID = "digital-delivery"
 
+// Any change the shopper makes also clears the note about books that were taken out.
 const touch = (db: D1, cartId: string) =>
   db
-    .prepare(`UPDATE cart SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1`)
+    .prepare(`UPDATE cart SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), removed_titles = NULL WHERE id = ?1`)
     .bind(cartId)
 
 export async function createCart(
@@ -161,6 +166,16 @@ async function automaticDiscount(
   return best
 }
 
+function parseTitles(raw: unknown): string[] {
+  if (typeof raw !== "string" || !raw) return []
+  try {
+    const list = JSON.parse(raw)
+    return Array.isArray(list) ? list.filter((t): t is string => typeof t === "string") : []
+  } catch {
+    return []
+  }
+}
+
 export async function getCart(db: D1, cartId: string): Promise<CartRow | null> {
   const cart = await db
     .prepare(`SELECT * FROM cart WHERE id = ?1`)
@@ -172,7 +187,7 @@ export async function getCart(db: D1, cartId: string): Promise<CartRow | null> {
 
   const { results: lines } = await db
     .prepare(
-      `SELECT ci.id, ci.variant_id, ci.quantity, ci.unit_price_minor, ci.title, ci.subtitle, ci.thumbnail,
+      `SELECT ci.id, ci.variant_id, ci.quantity, ci.unit_price_minor, ci.price_was_minor, ci.title, ci.subtitle, ci.thumbnail,
               v.title AS variant_title, v.manage_inventory, v.allow_backorder,
               v.length_cm, v.width_cm, v.height_cm, v.weight_g,
               p.id AS product_id, p.handle AS product_handle, p.delivery_type,
@@ -199,6 +214,7 @@ export async function getCart(db: D1, cartId: string): Promise<CartRow | null> {
     thumbnail: line.thumbnail ?? null,
     quantity: Number(line.quantity),
     unitPriceMinor: Number(line.unit_price_minor),
+    priceWasMinor: line.price_was_minor === null || line.price_was_minor === undefined ? null : Number(line.price_was_minor),
     subtotalMinor: Number(line.unit_price_minor) * Number(line.quantity),
     available: Number(line.available || 0),
     manageInventory: line.manage_inventory === 1,
@@ -240,6 +256,7 @@ export async function getCart(db: D1, cartId: string): Promise<CartRow | null> {
     promotionCode,
     giftNote: cart.gift_note ?? null,
     completedOrderId: cart.completed_order_id ?? null,
+    removedTitles: parseTitles(cart.removed_titles),
     lines: mapped,
     requiresShipping,
     totals: {
@@ -253,11 +270,6 @@ export async function getCart(db: D1, cartId: string): Promise<CartRow | null> {
   }
 }
 
-/**
- * Adds a variant to the cart, or increases the quantity if it is already
- * there. The price is snapshotted so a later change never silently alters a
- * cart the shopper is looking at.
- */
 /** Most copies of one edition a single cart line can hold. */
 export const MAX_LINE_QUANTITY = 99
 
@@ -269,6 +281,11 @@ export function clampQuantity(quantity: unknown): number {
 
 export class CartError extends Error {}
 
+/**
+ * Adds a variant to the cart, or increases the quantity if it is already
+ * there. The line keeps a copy of the title, cover and price; refreshCart
+ * brings that copy up to date while the shopper is still shopping.
+ */
 export async function addLine(
   db: D1,
   cartId: string,
@@ -441,11 +458,133 @@ export async function repriceCart(db: D1, cartId: string, currency: string): Pro
   await db.batch([
     ...lines.map((line) =>
       db
-        .prepare(`UPDATE cart_item SET unit_price_minor = ?2 WHERE id = ?1`)
+        .prepare(`UPDATE cart_item SET unit_price_minor = ?2, price_was_minor = NULL WHERE id = ?1`)
         .bind(line.id, line.price_cur ?? (line.price_base === null ? 0 : convert(line.price_base, code, rates)))
     ),
     db.prepare(`UPDATE cart SET currency_code = ?2 WHERE id = ?1`).bind(cartId, code),
   ])
+}
+
+export type CartChange =
+  | { kind: "price"; title: string; fromMinor: number; toMinor: number }
+  | { kind: "details"; title: string }
+  | { kind: "removed"; title: string }
+
+/**
+ * Whether a payment for this cart may be under way. While one is, the cart is
+ * left exactly as it is: the amount asked for was worked out from it, and the
+ * payment is matched against it when it arrives. A card payment that was
+ * started and abandoned stops counting after a day.
+ */
+async function paymentUnderWay(db: D1, cartId: string): Promise<boolean> {
+  const row = await db
+    .prepare(
+      `SELECT
+         EXISTS (SELECT 1 FROM mpesa_checkout
+                  WHERE cart_id = ?1 AND status IN ('starting', 'pending', 'confirmed', 'review'))
+         OR EXISTS (SELECT 1 FROM payment
+                     WHERE cart_id = ?1 AND order_id IS NULL
+                       AND status IN ('pending', 'authorized', 'captured')
+                       AND (provider = 'manual' OR created_at > ?2)) AS busy`
+    )
+    .bind(cartId, new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString())
+    .first<{ busy: number }>()
+  return Boolean(row?.busy)
+}
+
+/**
+ * Brings the copy each cart line keeps (title, subtitle, cover and price) up
+ * to date with the catalogue, and takes out books that are no longer for
+ * sale. Nothing is written when nothing changed, and nothing at all while a
+ * payment is under way or after the order is placed. Returns what changed.
+ */
+export async function refreshCart(db: D1, cartId: string): Promise<CartChange[]> {
+  const cart = await db
+    .prepare(`SELECT currency_code, completed_order_id, removed_titles FROM cart WHERE id = ?1`)
+    .bind(cartId)
+    .first<{ currency_code: string; completed_order_id: string | null; removed_titles: string | null }>()
+  if (!cart || cart.completed_order_id) return []
+
+  const currency = cart.currency_code.toLowerCase()
+  const { results: lines } = await db
+    .prepare(
+      `SELECT ci.id, ci.unit_price_minor, ci.price_was_minor, ci.title, ci.subtitle, ci.thumbnail,
+              p.title AS now_title, p.subtitle AS now_subtitle, p.thumbnail AS now_thumbnail,
+              (p.status = 'published' AND p.deleted_at IS NULL
+                 AND (p.publish_at IS NULL OR p.publish_at <= ?4)) AS on_sale,
+              (SELECT amount_minor FROM variant_price WHERE variant_id = v.id AND kind = 'base' AND currency_code = ?2) AS price_cur,
+              (SELECT amount_minor FROM variant_price WHERE variant_id = v.id AND kind = 'base' AND currency_code = ?3) AS price_base
+         FROM cart_item ci
+         JOIN variant v ON v.id = ci.variant_id
+         JOIN product p ON p.id = v.product_id
+        WHERE ci.cart_id = ?1`
+    )
+    .bind(cartId, currency, BASE_CURRENCY, new Date().toISOString())
+    .all<{
+      id: string
+      unit_price_minor: number
+      price_was_minor: number | null
+      title: string
+      subtitle: string | null
+      thumbnail: string | null
+      now_title: string
+      now_subtitle: string | null
+      now_thumbnail: string | null
+      on_sale: number
+      price_cur: number | null
+      price_base: number | null
+    }>()
+  if (!lines.length) return []
+
+  const rates = lines.some((l) => l.price_cur === null && l.price_base !== null) ? await getFxRates(db) : null
+  const changes: CartChange[] = []
+  const statements: D1Statement[] = []
+  const removed: string[] = []
+  for (const line of lines) {
+    const price = line.price_cur ?? (line.price_base === null || !rates ? 0 : convert(line.price_base, currency, rates))
+    if (!line.on_sale || !(price > 0)) {
+      removed.push(line.title)
+      changes.push({ kind: "removed", title: line.title })
+      statements.push(db.prepare(`DELETE FROM cart_item WHERE id = ?1`).bind(line.id))
+      continue
+    }
+    const unit = Number(line.unit_price_minor)
+    const detailsChanged =
+      line.title !== line.now_title ||
+      (line.subtitle ?? null) !== (line.now_subtitle ?? null) ||
+      (line.thumbnail ?? null) !== (line.now_thumbnail ?? null)
+    if (price === unit && !detailsChanged) continue
+    if (price !== unit) {
+      changes.push({ kind: "price", title: line.now_title, fromMinor: unit, toMinor: price })
+    } else {
+      changes.push({ kind: "details", title: line.now_title })
+    }
+    // The first price the shopper saw is kept; it is dropped once the price is back to it.
+    const was = line.price_was_minor ?? (price !== unit ? unit : null)
+    statements.push(
+      db
+        .prepare(
+          `UPDATE cart_item SET unit_price_minor = ?2, price_was_minor = ?3, title = ?4, subtitle = ?5, thumbnail = ?6
+            WHERE id = ?1`
+        )
+        .bind(line.id, price, was === price ? null : was, line.now_title, line.now_subtitle, line.now_thumbnail)
+    )
+  }
+  if (!statements.length) return []
+  // Checked last, just before writing, to keep the window with a payment starting small.
+  if (await paymentUnderWay(db, cartId)) return []
+  if (removed.length) {
+    const titles = [...new Set([...parseTitles(cart.removed_titles), ...removed])]
+    statements.push(db.prepare(`UPDATE cart SET removed_titles = ?2 WHERE id = ?1`).bind(cartId, JSON.stringify(titles)))
+  }
+  try {
+    await db.batch(statements)
+  } catch (error) {
+    // An M-Pesa payment that started a moment ago locks the cart; leave it as it is.
+    if (/M-Pesa payment is being processed/.test(String(error))) return []
+    throw error
+  }
+  return changes
 }
 
 /** Shipping options a cart's destination can use, priced in its currency. */

@@ -23,6 +23,7 @@ import {
   recordManualMpesaSubmission,
   reviewMpesaCheckout,
   removeLine as dbRemoveLine,
+  refreshCart,
   repriceCart,
   setCartFields,
   setMpesaCheckoutAmount,
@@ -62,6 +63,8 @@ export type CartLine = {
   quantity: number
   unit_price?: number
   compare_at_unit_price?: number | null
+  /** The price the shopper first saw, when the shop has changed it since. */
+  price_was?: number | null
   subtotal?: number
   variant?: {
     inventory_quantity?: number | null
@@ -107,6 +110,8 @@ export type Cart = {
   shipping_total?: number
   tax_total?: number
   discount_total?: number
+  /** Books taken out because they are no longer for sale. */
+  removed_titles?: string[]
 }
 
 /** Serializable cart snapshot for client components (drawer, badge). */
@@ -124,7 +129,11 @@ export type CartSummary = {
     quantity: number
     unitPrice: number
     compareAt: number | null
+    /** The price the shopper first saw, when it has changed since. */
+    priceWas: number | null
   }[]
+  /** Books taken out because they are no longer for sale. */
+  removedTitles: string[]
 }
 
 export function summarizeCart(cart: Cart | null): CartSummary | null {
@@ -143,6 +152,7 @@ export function summarizeCart(cart: Cart | null): CartSummary | null {
       item.compare_at_unit_price && item.compare_at_unit_price > (item.unit_price || 0)
         ? item.compare_at_unit_price
         : null,
+    priceWas: typeof item.price_was === "number" && item.price_was !== item.unit_price ? item.price_was : null,
   }))
   return {
     id: cart.id,
@@ -153,6 +163,7 @@ export function summarizeCart(cart: Cart | null): CartSummary | null {
         ? cart.item_subtotal
         : items.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0),
     items,
+    removedTitles: cart.removed_titles || [],
   }
 }
 
@@ -192,6 +203,7 @@ function toCart(row: CartRow): Cart {
       thumbnail: line.thumbnail,
       quantity: line.quantity,
       unit_price: toMajor(line.unitPriceMinor),
+      price_was: line.priceWasMinor === null ? null : toMajor(line.priceWasMinor),
       subtotal: toMajor(line.subtotalMinor),
       variant: {
         inventory_quantity: line.available,
@@ -211,6 +223,7 @@ function toCart(row: CartRow): Cart {
     shipping_total: toMajor(row.totals.shippingMinor),
     tax_total: toMajor(row.totals.taxMinor),
     total: toMajor(row.totals.totalMinor),
+    removed_titles: row.removedTitles,
   }
 }
 
@@ -223,7 +236,10 @@ export async function getCart(): Promise<Cart | null> {
   if (!id) {
     return null
   }
-  const row = await dbGetCart(await db(), id)
+  const database = await db()
+  // The cart follows the catalogue while the shopper is still shopping.
+  await refreshCart(database, id).catch((error) => console.error("Could not bring the cart up to date", id, error))
+  const row = await dbGetCart(database, id)
   // A completed cart is history; the shopper starts a new one.
   if (!row || row.completedOrderId) {
     return null
@@ -547,6 +563,7 @@ export async function startMpesaCheckout(phone: string) {
   const id = await cartId()
   if (!id) throw new CartError("Your cart has expired. Please add your books again.")
   const database = await db()
+  await confirmCartBeforePaying(database, id)
   const attempt = await beginMpesaCheckout(database, id, phone)
   if (!attempt) throw new CartError("A payment is already in progress for this cart. Please contact us before trying again.")
 
@@ -613,6 +630,17 @@ export async function mpesaCheckoutStatus(): Promise<
 }
 
 /**
+ * Brings the cart up to date just before a payment starts. If anything in it
+ * changed, the shopper is sent back to look before paying a different amount.
+ */
+async function confirmCartBeforePaying(database: Awaited<ReturnType<typeof db>>, id: string) {
+  const changes = await refreshCart(database, id)
+  if (changes.some((c) => c.kind !== "details")) {
+    throw new CartError("Something in your cart changed: a price was updated or a book is no longer available. Please check your cart before paying.")
+  }
+}
+
+/**
  * Starts a card payment: records the attempt against the cart for exactly
  * the current total, then asks Paystack for its payment page. Returns the
  * page to send the shopper to.
@@ -623,6 +651,7 @@ export async function startPaystackCheckout(): Promise<string> {
   const id = await cartId()
   if (!id) throw new CartError("Your cart has expired. Please add your books again.")
   const database = await db()
+  await confirmCartBeforePaying(database, id)
   const row = await dbGetCart(database, id)
   if (!row) throw new CartError("Your cart has expired. Please add your books again.")
   if (!cardCurrencySupported(row.currency)) {
@@ -715,6 +744,7 @@ export async function submitManualMpesaPayment(message: string) {
     throw new CartError("Your cart has expired. Please add your books again.")
   }
   const database = await db()
+  await confirmCartBeforePaying(database, id)
   const cart = await dbGetCart(database, id)
   if (!cart) {
     throw new CartError("Your cart has expired. Please add your books again.")

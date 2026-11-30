@@ -1,5 +1,6 @@
 import type { Metadata } from "next"
 import Link from "next/link"
+import { CartChanges, PriceWas } from "@/components/cart-changes"
 import { FreeShippingMeter } from "@/components/order-summary"
 import { getCustomer, paymentPreference } from "@/lib/auth"
 import {
@@ -204,6 +205,7 @@ export default async function CheckoutPage({
         <aside className="cart-aside">
           <section className="panel summary">
             <h2 className="summary-title">Order Summary</h2>
+            <CartChanges summary={summary} />
             <ul className="mini-lines">
               {summary.items.map((item) => (
                 <li key={item.id}>
@@ -212,7 +214,15 @@ export default async function CheckoutPage({
                     {item.variantTitle ? <small> · {item.variantTitle}</small> : null}
                     <small> × {item.quantity}</small>
                   </span>
-                  <span>{formatMoney(item.unitPrice * item.quantity, currency)}</span>
+                  <span>
+                    {formatMoney(item.unitPrice * item.quantity, currency)}
+                    {item.priceWas !== null ? (
+                      <>
+                        {" "}
+                        <PriceWas was={item.priceWas} quantity={item.quantity} currency={currency} />
+                      </>
+                    ) : null}
+                  </span>
                 </li>
               ))}
             </ul>

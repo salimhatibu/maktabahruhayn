@@ -99,7 +99,7 @@ export async function removeLineFromDrawerAction(lineId: string): Promise<CartAc
     revalidatePath("/", "layout")
     return {
       ok: true,
-      cart: summarizeCart(cart) || { id: "", count: 0, currency: "usd", subtotal: 0, items: [] },
+      cart: summarizeCart(cart) || { id: "", count: 0, currency: "usd", subtotal: 0, items: [], removedTitles: [] },
     }
   } catch (error) {
     return { ok: false, error: publicError(error, "Could not remove the item.") }
