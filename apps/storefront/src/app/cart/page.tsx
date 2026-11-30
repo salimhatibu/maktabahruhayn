@@ -3,6 +3,7 @@ import Link from "next/link"
 import { removeLineAction } from "@/app/actions/cart"
 import { AddToCartButton } from "@/components/add-to-cart-button"
 import { BookCover } from "@/components/book-cover"
+import { CartChanges, PriceWas } from "@/components/cart-changes"
 import { FreeShippingMeter, SummaryRows } from "@/components/order-summary"
 import { QuantityStepper } from "@/components/quantity-stepper"
 import { PromoStrip } from "@/components/site-header"
@@ -71,6 +72,7 @@ export default async function CartPage() {
           ) : null}
 
           <h1 className="serif-title page-title">{t(locale, "cart.title")}</h1>
+          <CartChanges summary={summary} />
 
           {!summary?.items.length ? (
             <section className="panel empty-state">
@@ -107,6 +109,7 @@ export default async function CartPage() {
                         {item.compareAt ? <s>{formatMoney(item.compareAt * item.quantity, currency)}</s> : null}
                         <strong>{formatMoney(item.unitPrice * item.quantity, currency)}</strong>
                       </p>
+                      <PriceWas was={item.priceWas} quantity={item.quantity} currency={currency} />
                       <div className="cart-line-actions">
                         {item.handle ? (
                           <SaveForLaterButton

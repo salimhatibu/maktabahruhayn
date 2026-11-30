@@ -6674,3 +6674,23 @@ input[type="radio"] {
 @media (prefers-reduced-motion: reduce) {
   .tc-falling { display: none; }
 }
+
+/* What the shop changed in a cart since the books were added. */
+.cart-changes {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0 0 1.25rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--gold-soft);
+  background: var(--tint);
+  color: var(--ink);
+}
+
+.cart-changes p {
+  margin: 0;
+}
+
+.price-was {
+  font-size: 0.85rem;
+  color: var(--muted);
+}

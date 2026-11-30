@@ -569,6 +569,80 @@ await test("an edition with no price cannot be added at zero", async () => {
       .run()
   }
 })
+await test("a cart follows a price change and says what the price was", async () => {
+  const id = await cartWith([[A.variant_id, 1]])
+  const before = (await lib.getCart(db, id)).lines[0].unitPriceMinor
+  const price = `UPDATE variant_price SET amount_minor = ?2 WHERE variant_id = ?1 AND kind = 'base' AND currency_code = 'usd'`
+  await db.prepare(price).bind(A.variant_id, before + 300).run()
+  try {
+    const changes = await lib.refreshCart(db, id)
+    assert.deepEqual(changes.map((c) => c.kind), ["price"])
+    const line = (await lib.getCart(db, id)).lines[0]
+    assert.equal(line.unitPriceMinor, before + 300)
+    assert.equal(line.priceWasMinor, before)
+    // Nothing changed since, so nothing is written or reported.
+    assert.deepEqual(await lib.refreshCart(db, id), [])
+    // Back to the first price: the note goes away.
+    await db.prepare(price).bind(A.variant_id, before).run()
+    await lib.refreshCart(db, id)
+    const back = (await lib.getCart(db, id)).lines[0]
+    assert.equal(back.unitPriceMinor, before)
+    assert.equal(back.priceWasMinor, null)
+  } finally {
+    await db.prepare(price).bind(A.variant_id, before).run()
+  }
+})
+await test("a cart follows a new title and cover", async () => {
+  const id = await cartWith([[A.variant_id, 1]])
+  const saved = await one(`SELECT title, thumbnail FROM product WHERE id = ?1`, A.product_id)
+  await db.prepare(`UPDATE product SET title = 'Renamed edition', thumbnail = 'new-cover.jpg' WHERE id = ?1`).bind(A.product_id).run()
+  try {
+    await lib.refreshCart(db, id)
+    const line = (await lib.getCart(db, id)).lines[0]
+    assert.equal(line.productTitle, "Renamed edition")
+    assert.equal(line.thumbnail, "new-cover.jpg")
+    assert.equal(line.priceWasMinor, null)
+  } finally {
+    await db.prepare(`UPDATE product SET title = ?2, thumbnail = ?3 WHERE id = ?1`).bind(A.product_id, saved.title, saved.thumbnail).run()
+  }
+})
+await test("a book taken off sale leaves the cart, and the cart says so until the shopper changes it", async () => {
+  const id = await cartWith([[A.variant_id, 1], [B.variant_id, 1]])
+  const title = (await lib.getCart(db, id)).lines.find((l) => l.variantId === B.variant_id).productTitle
+  await db.prepare(`UPDATE product SET status = 'draft' WHERE id = ?1`).bind(B.product_id).run()
+  try {
+    await lib.refreshCart(db, id)
+    const cart = await lib.getCart(db, id)
+    assert.deepEqual(cart.lines.map((l) => l.variantId), [A.variant_id])
+    assert.deepEqual(cart.removedTitles, [title])
+    assert.equal(cart.totals.itemSubtotalMinor, cart.lines[0].unitPriceMinor)
+    await lib.updateLine(db, id, cart.lines[0].id, 2)
+    assert.deepEqual((await lib.getCart(db, id)).removedTitles, [])
+  } finally {
+    await db.prepare(`UPDATE product SET status = 'published' WHERE id = ?1`).bind(B.product_id).run()
+  }
+})
+await test("a cart is left exactly as it is while a payment is under way", async () => {
+  const price = `UPDATE variant_price SET amount_minor = ?2 WHERE variant_id = ?1 AND kind = 'base' AND currency_code = 'usd'`
+  const card = await cartWith([[A.variant_id, 1]])
+  const mpesa = await cartWith([[A.variant_id, 1]], { currency: "kes" })
+  const before = (await lib.getCart(db, card)).lines[0].unitPriceMinor
+  await lib.beginPaystackPayment(db, { cartId: card, reference: `test-${Date.now()}`, amountMinor: 1, currency: "usd" })
+  await lib.beginMpesaCheckout(db, mpesa, "0712345678")
+  const kesBefore = (await lib.getCart(db, mpesa)).lines[0].unitPriceMinor
+  await db.prepare(price).bind(A.variant_id, before + 700).run()
+  await db.prepare(`UPDATE product SET status = 'draft' WHERE id = ?1`).bind(A.product_id).run()
+  try {
+    assert.deepEqual(await lib.refreshCart(db, card), [])
+    assert.deepEqual(await lib.refreshCart(db, mpesa), [])
+    assert.equal((await lib.getCart(db, card)).lines[0].unitPriceMinor, before)
+    assert.equal((await lib.getCart(db, mpesa)).lines[0].unitPriceMinor, kesBefore)
+  } finally {
+    await db.prepare(price).bind(A.variant_id, before).run()
+    await db.prepare(`UPDATE product SET status = 'published' WHERE id = ?1`).bind(A.product_id).run()
+    await db.prepare(`DELETE FROM mpesa_checkout WHERE cart_id = ?1`).bind(mpesa).run()
+  }
+})
 await test("an unknown variant id cannot be added", async () => {
   const id = await lib.createCart(db, { currency: "usd" })
   await assert.rejects(lib.addLine(db, id, "var_does_not_exist", 1), /not available/)

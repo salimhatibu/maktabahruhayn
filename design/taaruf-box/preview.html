@@ -1,0 +1,105 @@
+<title>Ta'aruf Cards Box</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Great+Vibes&family=Jost:wght@400;500;600&display=swap">
+<style>
+  /* Layout: a single column that opens on the two boxes, then each deck's flat dieline with its specification. */
+  :root {
+    --bg: #fff6f8;
+    --surface: #ffffff;
+    --ink: #4a0a22;
+    --muted: #7a4a5b;
+    --rose: #c41f4a;
+    --line: rgba(196, 31, 74, 0.18);
+    --display: "Cormorant Garamond", Georgia, serif;
+    --script: "Great Vibes", "Snell Roundhand", cursive;
+    --body: "Jost", "Helvetica Neue", Arial, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg: #1f0a12; --surface: #2a1019; --ink: #ffe3ea; --muted: #d9a7b8; --rose: #ff7096; --line: rgba(255, 112, 150, 0.25); color-scheme: dark }
+  }
+  :root[data-theme="dark"] { --bg: #1f0a12; --surface: #2a1019; --ink: #ffe3ea; --muted: #d9a7b8; --rose: #ff7096; --line: rgba(255, 112, 150, 0.25); color-scheme: dark }
+  body { background: var(--bg); color: var(--ink); font-family: var(--body); line-height: 1.6 }
+  .wrap { max-width: 64rem; margin: 0 auto; padding-block: 2.5rem 4rem; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: grid; gap: 3rem }
+  header { text-align: center; display: grid; gap: 0.4rem; justify-items: center }
+  .script { font-family: var(--script); font-size: clamp(3rem, 10vw, 4.6rem); line-height: 1; color: var(--rose); font-weight: 400 }
+  .caps { font-size: 0.72rem; font-weight: 600; letter-spacing: 0.32em; text-transform: uppercase; color: var(--rose) }
+  h1 { margin: 0.6rem 0 0; font-family: var(--display); font-weight: 600; font-size: clamp(1.7rem, 4.5vw, 2.4rem); line-height: 1.15; text-wrap: balance }
+  .lede { max-width: 38rem; margin: 0; color: var(--muted) }
+  figure { margin: 0; display: grid; gap: 0.6rem }
+  figure img { width: 100%; height: auto; border-radius: 16px; border: 1px solid var(--line); background: #fff }
+  figcaption { font-size: 0.85rem; color: var(--muted); text-align: center }
+  h2 { margin: 0; font-family: var(--display); font-weight: 600; font-size: 1.8rem }
+  section { display: grid; gap: 1.2rem }
+  .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1.2rem }
+  .spec { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 1.2rem 1.4rem; display: grid; gap: 0.8rem; min-width: 0 }
+  dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 0.4rem 1.2rem; font-size: 0.92rem }
+  dt { color: var(--muted) }
+  dd { margin: 0; font-variant-numeric: tabular-nums }
+  ul { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.3rem; font-size: 0.92rem }
+  code { font-size: 0.82rem; word-break: break-all }
+</style>
+
+<main class="wrap">
+  <header>
+    <span class="caps">Maktabah Ruhayn</span>
+    <span class="script">Ta‘aruf</span>
+    <span class="caps">Cards · box</span>
+    <h1>A tuck box for each deck, in the cards' own design</h1>
+    <p class="lede">The front matches the back of the cards: deep pink, the blossom tree, the gold Arabic name and the script wordmark. The back is the cream of the card fronts, with what is inside the deck.</p>
+  </header>
+
+  <figure>
+    <img src="taaruf-boxes-mockup.png" alt="The For Him and For Her boxes side by side, pink fronts with the blossom tree and the Ta'aruf script.">
+    <figcaption>For Him and For Her, closed</figcaption>
+  </figure>
+
+  <section>
+    <h2>Size and print details</h2>
+    <div class="two">
+      <div class="spec">
+        <span class="caps">Box</span>
+        <dl>
+          <dt>Style</dt><dd>Reverse tuck end, one piece, glued side seam</dd>
+          <dt>Inside</dt><dd>72 × 122 × 24 mm</dd>
+          <dt>Fits</dt><dd>70 × 120 mm cards, 66 or 68 cards</dd>
+          <dt>Flat sheet</dt><dd>232 × 230 mm, bleed 3 mm</dd>
+          <dt>Board</dt><dd>300–350 gsm folding box board, matt or soft-touch lamination</dd>
+        </dl>
+      </div>
+      <div class="spec">
+        <span class="caps">Panels</span>
+        <ul>
+          <li>Front: pink with the tree, تعارف in gold, Ta‘aruf and "Cards · For Him"</li>
+          <li>Back: cream, what the deck is, its sections and counts, how to use, barcode space</li>
+          <li>Spines: "Ta‘aruf Cards · For Him" and "Maktabah Ruhayn · 66 question cards"</li>
+          <li>Top lid: Ta‘aruf; bottom: "66 cards · For Him"</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Flat dielines</h2>
+    <p class="lede">Solid blue lines are cuts and dashed magenta lines are folds. The printer gets the files without lines plus the dieline separately.</p>
+    <div class="two">
+      <figure>
+        <img src="taaruf-box-him-dieline.png" alt="Flat dieline of the For Him box with all panels and flaps.">
+        <figcaption>For Him · 66 cards</figcaption>
+      </figure>
+      <figure>
+        <img src="taaruf-box-her-dieline.png" alt="Flat dieline of the For Her box with all panels and flaps.">
+        <figcaption>For Her · 68 cards</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="spec">
+    <span class="caps">Files on your computer</span>
+    <p style="margin:0">In <code>design/taaruf-box/out/</code> inside the project folder:</p>
+    <ul>
+      <li><code>taaruf-box-him-print.pdf</code>, <code>taaruf-box-her-print.pdf</code>: artwork with bleed, for the printer</li>
+      <li><code>taaruf-box-him-dieline.pdf</code>, <code>taaruf-box-her-dieline.pdf</code>: the same with cut and fold lines</li>
+      <li><code>taaruf-box-him-mockup.png</code>, <code>taaruf-box-her-mockup.png</code>, <code>taaruf-boxes-mockup.png</code>: mockups</li>
+    </ul>
+  </section>
+</main>

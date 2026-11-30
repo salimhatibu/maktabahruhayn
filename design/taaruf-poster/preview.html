@@ -1,0 +1,29 @@
+<title>Ta'aruf Cards Poster</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600&family=Jost:wght@400;600&display=swap">
+<style>
+  /* Layout: the poster itself, full width, with its print details underneath. */
+  :root { --bg: #2a0a16; --fg: #ffe3ea; --muted: #d9a7b8; --gold: #ebe05c; --line: rgba(255, 214, 225, 0.2); color-scheme: dark;
+    --display: "Cormorant Garamond", Georgia, serif; --body: "Jost", "Helvetica Neue", Arial, sans-serif }
+  body { background: var(--bg); color: var(--fg); font-family: var(--body); line-height: 1.6 }
+  .wrap { max-width: 56rem; margin: 0 auto; padding-block: 2rem 3rem; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: grid; gap: 1.5rem }
+  img { width: 100%; height: auto; border-radius: 6px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5) }
+  h1 { margin: 0; font-family: var(--display); font-weight: 600; font-size: 2rem }
+  dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 0.35rem 1.2rem; font-size: 0.95rem }
+  dt { color: var(--muted) }
+  dd { margin: 0 }
+  code { color: var(--gold); word-break: break-all }
+  .card { border: 1px solid var(--line); border-radius: 12px; padding: 1.1rem 1.3rem; display: grid; gap: 0.8rem; min-width: 0 }
+</style>
+<main class="wrap">
+  <img src="taaruf-poster-web.jpg" alt="A loud pink A2 poster: the Ta'aruf script, fanned cards, the two gift boxes, a phone with the online cards, prices and a QR code.">
+  <h1>Ta'aruf Cards poster</h1>
+  <div class="card">
+    <dl>
+      <dt>Size</dt><dd>A2, 420 × 594 mm, with 3 mm bleed (426 × 600 mm)</dd>
+      <dt>Shows</dt><dd>The printed deck and gift box, the online cards on a phone, what is inside each deck, prices and how to buy</dd>
+      <dt>QR code</dt><dd>Opens maktabahruhayn.com/account/cards</dd>
+      <dt>Print file</dt><dd><code>design/taaruf-poster/out/taaruf-poster-a2.pdf</code></dd>
+    </dl>
+  </div>
+</main>
