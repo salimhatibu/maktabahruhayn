@@ -4,7 +4,7 @@ import { getOwnedCardDecks, isCardDeck, saveCardProgress } from "@maktabah/db"
 import { getCustomer } from "@/lib/auth"
 import { db } from "@/lib/db"
 import { LIMITS, throttle } from "@/lib/rate-limit"
-import { deckSize } from "@/lib/taaruf-cards/cards"
+import { deckIds } from "@/lib/taaruf-cards/cards"
 
 export type CardProgressResult = { ok: true; asked: number[] } | { ok: false; error: string }
 
@@ -30,5 +30,5 @@ export async function saveCardProgressAction(deck: unknown, asked: unknown): Pro
   if (!owned.includes(deck)) {
     return { ok: false, error: "This deck is not on your account." }
   }
-  return { ok: true, asked: await saveCardProgress(database, customer.id, deck, asked, deckSize(deck)) }
+  return { ok: true, asked: await saveCardProgress(database, customer.id, deck, asked, deckIds(deck)) }
 }
