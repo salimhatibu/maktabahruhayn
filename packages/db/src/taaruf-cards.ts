@@ -134,19 +134,20 @@ export async function getCardProgress(db: D1, customerId: string): Promise<CardP
 }
 
 /**
- * Replaces the asked set for one deck. Numbers outside 1..deckSize are
- * dropped, so a tampered request can only ever store a valid set. Ownership
- * is the caller's check.
+ * Replaces the asked set for one deck. Saved values are card ids, which stay
+ * the same when the deck is edited; anything that is not a card of this deck
+ * is dropped, so a tampered request can only ever store a valid set.
+ * Ownership is the caller's check.
  */
 export async function saveCardProgress(
   db: D1,
   customerId: string,
   deck: CardDeck,
   asked: unknown,
-  deckSize: number
+  cardIds: ReadonlySet<number>
 ): Promise<number[]> {
   const clean = [...new Set(Array.isArray(asked) ? asked : [])]
-    .filter((n): n is number => Number.isSafeInteger(n) && n >= 1 && n <= deckSize)
+    .filter((n): n is number => Number.isSafeInteger(n) && cardIds.has(n))
     .sort((a, b) => a - b)
   await db
     .prepare(

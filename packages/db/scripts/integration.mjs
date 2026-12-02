@@ -1523,12 +1523,13 @@ await test("Ta'aruf Cards are delivered as one link to the account, never a file
 
 await test("card progress stores only valid card numbers, per customer and deck", async () => {
   const customer = await lib.createCustomer(db, { email: `cards_progress_${Date.now()}@x.com`, password: "password-progress" })
-  const saved = await lib.saveCardProgress(db, customer.customerId, "him", [3, 1, 3, 0, -2, 67, 2.5, "4", 66], 66)
+  const himIds = new Set([...Array.from({ length: 66 }, (_, i) => i + 1), 101, 102])
+  const saved = await lib.saveCardProgress(db, customer.customerId, "him", [3, 1, 3, 0, -2, 67, 2.5, "4", 66], himIds)
   assert.deepEqual(saved, [1, 3, 66])
-  await lib.saveCardProgress(db, customer.customerId, "her", "not a list", 68)
+  await lib.saveCardProgress(db, customer.customerId, "her", "not a list", new Set([1, 2]))
   assert.deepEqual(await lib.getCardProgress(db, customer.customerId), { him: [1, 3, 66], her: [] })
-  await lib.saveCardProgress(db, customer.customerId, "him", [5], 66)
-  assert.deepEqual((await lib.getCardProgress(db, customer.customerId)).him, [5])
+  await lib.saveCardProgress(db, customer.customerId, "him", [5, 101, 103], himIds)
+  assert.deepEqual((await lib.getCardProgress(db, customer.customerId)).him, [5, 101], "card ids, not positions; unknown ids dropped")
   await assert.rejects(db.prepare(`INSERT INTO customer_card_progress (customer_id, deck) VALUES (?1, 'both')`).bind(customer.customerId).run())
 })
 
@@ -2036,6 +2037,42 @@ await test("dashboard sales count paid orders only, per currency, and every figu
   const listed = await one(`SELECT COALESCE(SUM(total_minor), 0) AS total, COUNT(*) AS n FROM "order" WHERE currency_code = 'kes' AND payment_status = 'captured' AND status != 'cancelled'`)
   assert.equal(after.revenueMinor, listed.total)
   assert.equal(after.paidOrders, listed.n)
+})
+
+/* ----------------------------------------------------------- card content */
+await test("every Ta'aruf card has a unique, stable id and complete text", async () => {
+  const { readFileSync } = await import("node:fs")
+  const decks = JSON.parse(readFileSync(path.join(root, "apps/storefront/src/lib/taaruf-cards/cards.json"), "utf8"))
+  for (const deck of ["him", "her"]) {
+    const ids = decks[deck].map((c) => c.id)
+    assert.equal(new Set(ids).size, ids.length, `${deck}: duplicate ids`)
+    for (const c of decks[deck]) {
+      assert.ok(Number.isSafeInteger(c.id) && c.id > 0, `${deck}: bad id`)
+      for (const field of ["s", "q", "w", "t"]) assert.ok(typeof c[field] === "string" && c[field].trim(), `${deck} #${c.id}: missing ${field}`)
+    }
+  }
+  const all = [...decks.him, ...decks.her]
+  const text = all.map((c) => `${c.q} ${c.t}`).join(" ")
+  assert.ok(!/Kenyan law/.test(text), "no Kenya-specific law")
+  assert.ok(!all.some((c) => c.q === "When something I do upsets you, how will you tell me?" || c.q === "What conditions do I want in the contract?"))
+  // First-edition cards keep their number as their id, so saved progress still points at the same question.
+  assert.equal(decks.him.find((c) => c.id === 1).q.startsWith("Is she free to marry"), true)
+  assert.equal(decks.her.find((c) => c.id === 1).q.startsWith("Are you married now"), true)
+  assert.equal(decks.him.length, 84)
+  assert.equal(decks.her.length, 83)
+  assert.equal(decks.him[0].s, "Ask yourself first")
+})
+
+await test("the Ta'aruf products state the second edition's card counts", async () => {
+  const row = (id) => one(`SELECT subtitle, description_html FROM product WHERE id = ?1`, id)
+  assert.match((await row("prd_taaruf-cards-for-him")).subtitle, /^84 questions/)
+  assert.match((await row("prd_taaruf-cards-for-her")).subtitle, /^83 questions/)
+  assert.match((await row("prd_taaruf-cards-bundle")).subtitle, /167 questions/)
+  assert.match((await row("prd_taaruf-cards-bundle")).description_html, /84 questions for him and 83 for her/)
+  for (const id of ["prd_taaruf-cards-for-him", "prd_taaruf-cards-for-her", "prd_taaruf-cards-bundle"]) {
+    const { subtitle, description_html } = await row(id)
+    assert.ok(!/\b(66|68|134)\b/.test(subtitle + description_html), id)
+  }
 })
 
 /* ------------------------------------------------------------- throttling */

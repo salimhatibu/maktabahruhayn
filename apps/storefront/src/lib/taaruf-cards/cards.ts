@@ -8,7 +8,13 @@ import data from "./cards.json"
  * a client component, or every visitor's bundle would carry both decks.
  */
 export type Card = {
-  /** 1-based, as printed on the card. */
+  /**
+   * Stable across edits to the deck: saved progress refers to cards by id, so
+   * adding, removing or reordering cards never moves anyone's "asked" marks.
+   * Cards from the first edition keep their original number as their id.
+   */
+  id: number
+  /** 1-based position in the deck, as printed on the card. */
   n: number
   section: string
   question: string
@@ -17,12 +23,13 @@ export type Card = {
   bothAsk: boolean
 }
 
-type RawCard = { s: string; q: string; w: string; t: string; b?: number }
+type RawCard = { id: number; s: string; q: string; w: string; t: string; b?: number }
 
 const raw = data as Record<CardDeck, RawCard[]>
 
 const toCards = (cards: RawCard[]): Card[] =>
   cards.map((card, index) => ({
+    id: card.id,
     n: index + 1,
     section: card.s,
     question: card.q,
@@ -39,4 +46,9 @@ export function deckCards(deck: CardDeck): Card[] {
 
 export function deckSize(deck: CardDeck): number {
   return raw[deck].length
+}
+
+/** The card ids of a deck, for checking saved progress. */
+export function deckIds(deck: CardDeck): Set<number> {
+  return new Set(raw[deck].map((card) => card.id))
 }

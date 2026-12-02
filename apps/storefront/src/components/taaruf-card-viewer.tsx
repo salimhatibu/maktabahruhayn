@@ -18,7 +18,7 @@ type Props = {
 const DECKS: CardDeck[] = ["him", "her"]
 const ALL = "all"
 const SAVE_DELAY_MS = 800
-const lastCardKey = (deck: CardDeck) => `taaruf-cards:last:${deck}`
+const lastCardKey = (deck: CardDeck) => `taaruf-cards:last-id:${deck}`
 const LAST_DECK_KEY = "taaruf-cards:deck"
 
 const pad = (n: number) => String(n).padStart(2, "0")
@@ -59,7 +59,11 @@ export function TaarufCardViewer({ decks, titles, productHandles, progress, lice
     him: new Set(progress.him),
     her: new Set(progress.her),
   }))
-  const [current, setCurrent] = useState<Record<CardDeck, number>>({ him: 1, her: 1 })
+  // The card on show in each deck, by card id.
+  const [current, setCurrent] = useState<Record<CardDeck, number>>(() => ({
+    him: decks.him?.[0]?.id ?? 0,
+    her: decks.her?.[0]?.id ?? 0,
+  }))
   const [saveError, setSaveError] = useState<string | null>(null)
   const timers = useRef<Partial<Record<CardDeck, ReturnType<typeof setTimeout>>>>({})
   const pending = useRef<Partial<Record<CardDeck, number[]>>>({})
@@ -73,10 +77,10 @@ export function TaarufCardViewer({ decks, titles, productHandles, progress, lice
     try {
       const savedDeck = localStorage.getItem(LAST_DECK_KEY)
       if ((savedDeck === "him" || savedDeck === "her") && decks[savedDeck]?.length) setDeck(savedDeck)
-      const restored = { him: 1, her: 1 }
+      const restored = { him: decks.him?.[0]?.id ?? 0, her: decks.her?.[0]?.id ?? 0 }
       for (const d of DECKS) {
-        const n = Number(localStorage.getItem(lastCardKey(d)))
-        if (Number.isInteger(n) && n >= 1 && n <= (decks[d]?.length || 0)) restored[d] = n
+        const id = Number(localStorage.getItem(lastCardKey(d)))
+        if (decks[d]?.some((card) => card.id === id)) restored[d] = id
       }
       setCurrent(restored)
     } catch {
@@ -100,17 +104,17 @@ export function TaarufCardViewer({ decks, titles, productHandles, progress, lice
   }, [cards])
 
   const visible = useMemo(
-    () => cards.filter((card) => (section === ALL || card.section === section) && (!hideAsked || !askedHere.has(card.n))),
+    () => cards.filter((card) => (section === ALL || card.section === section) && (!hideAsked || !askedHere.has(card.id))),
     [cards, section, hideAsked, askedHere]
   )
 
-  const position = Math.max(0, visible.findIndex((card) => card.n === current[deck]))
+  const position = Math.max(0, visible.findIndex((card) => card.id === current[deck]))
   const card = visible[position] as Card | undefined
 
   // Keep the current card inside the filtered view.
   useEffect(() => {
-    if (visible.length && !visible.some((c) => c.n === current[deck])) {
-      setCurrent((prev) => ({ ...prev, [deck]: visible[0].n }))
+    if (visible.length && !visible.some((c) => c.id === current[deck])) {
+      setCurrent((prev) => ({ ...prev, [deck]: visible[0].id }))
     }
   }, [visible, current, deck])
 
@@ -119,7 +123,7 @@ export function TaarufCardViewer({ decks, titles, productHandles, progress, lice
       if (!visible.length) return
       const next = visible[(position + step + visible.length) % visible.length]
       setFlipped(false)
-      setCurrent((prev) => ({ ...prev, [deck]: next.n }))
+      setCurrent((prev) => ({ ...prev, [deck]: next.id }))
     },
     [visible, position, deck]
   )
@@ -160,16 +164,16 @@ export function TaarufCardViewer({ decks, titles, productHandles, progress, lice
   const toggleAsked = () => {
     if (!card) return
     const next = new Set(askedHere)
-    const marking = !next.has(card.n)
-    if (marking) next.add(card.n)
-    else next.delete(card.n)
+    const marking = !next.has(card.id)
+    if (marking) next.add(card.id)
+    else next.delete(card.id)
     setAsked((prev) => ({ ...prev, [deck]: next }))
     queueSave(deck, next)
     // With asked cards hidden, the one just marked leaves the view: move on.
     if (marking && hideAsked && visible.length > 1) {
       const following = visible[(position + 1) % visible.length]
       setFlipped(false)
-      setCurrent((prev) => ({ ...prev, [deck]: following.n }))
+      setCurrent((prev) => ({ ...prev, [deck]: following.id }))
     }
   }
 
@@ -215,7 +219,8 @@ export function TaarufCardViewer({ decks, titles, productHandles, progress, lice
   const block = (event: React.SyntheticEvent) => event.preventDefault()
   const license = `Licensed to ${licensee.name} · ${licensee.email}`
   const deckLabel = titles[deck].toUpperCase()
-  const askedCount = askedHere.size
+  // Marks on cards that have since left the deck do not count.
+  const askedCount = cards.filter((card) => askedHere.has(card.id)).length
   const total = cards.length
 
   return (
@@ -356,11 +361,11 @@ export function TaarufCardViewer({ decks, titles, productHandles, progress, lice
           <div className="tc-mark-row">
             <button
               type="button"
-              className={`tc-mark${askedHere.has(card.n) ? " is-asked" : ""}`}
-              aria-pressed={askedHere.has(card.n)}
+              className={`tc-mark${askedHere.has(card.id) ? " is-asked" : ""}`}
+              aria-pressed={askedHere.has(card.id)}
               onClick={toggleAsked}
             >
-              {askedHere.has(card.n) ? "✓ Asked" : "Mark as asked"}
+              {askedHere.has(card.id) ? "✓ Asked" : "Mark as asked"}
             </button>
           </div>
           {saveError ? <p className="tc-error" role="status">{saveError}</p> : null}
