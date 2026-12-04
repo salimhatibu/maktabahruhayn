@@ -27,6 +27,13 @@
 		{
 			"binding": "MEDIA",
 			"bucket_name": "maktabah-media"
+		},
+		{
+			// Paid digital products (PDF, EPUB, audio). Private: no public
+			// hostname, read only through the storefront's owner-checked route.
+			// Create once with: wrangler r2 bucket create maktabah-library
+			"binding": "LIBRARY",
+			"bucket_name": "maktabah-library"
 		}
 	],
 	"d1_databases": [
@@ -59,6 +66,13 @@
 		"DARAJA_PARTY_B": "1926044",
 		"DARAJA_ENVIRONMENT": "production",
 		"DARAJA_CALLBACK_URL": "https://maktabahruhayn.com/api/payment/mpesa/callback",
+		// Lulu Print API (print-on-demand). Create sandbox credentials at
+		// https://developers.sandbox.lulu.com/user-profile/api-keys and set:
+		//   wrangler secret put LULU_CLIENT_KEY
+		//   wrangler secret put LULU_CLIENT_SECRET
+		// Switch to production by changing LULU_ENVIRONMENT to "production"
+		// and using credentials from https://developers.lulu.com/user-profile/api-keys.
+		"LULU_ENVIRONMENT": "production",
 		// The shop's public origin, for "View store" and cover images. After
 		// the cutover: "https://maktabahruhayn.com".
 		"STOREFRONT_URL": "https://maktabahruhayn.com",

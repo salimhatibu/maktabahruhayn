@@ -70,5 +70,8 @@ export const LIMITS = {
   presence: { ip: { limit: 20, windowSeconds: 60 } },
   verifyEmail: { ip: { limit: 30, windowSeconds: 3600 }, key: { limit: 5, windowSeconds: 3600 } },
   // Saves are debounced in the viewer, so a reader rarely makes more than a few a minute.
+  // Opening a book (the first request for its file); later range requests are not counted.
+  libraryFile: { ip: { limit: 300, windowSeconds: 3600 }, key: { limit: 60, windowSeconds: 3600 } },
+  libraryProgress: { ip: { limit: 600, windowSeconds: 600 }, key: { limit: 120, windowSeconds: 600 } },
   cardProgress: { ip: { limit: 600, windowSeconds: 600 }, key: { limit: 120, windowSeconds: 600 } },
 } as const

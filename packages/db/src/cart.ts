@@ -1,7 +1,8 @@
 import type { D1, D1Statement } from "./client"
-import { BASE_CURRENCY, convert, convertToBase } from "./money"
+import { BASE_CURRENCY, convert, convertBetween, convertToBase } from "./money"
 import { getFxRates } from "./catalogue"
 import { newId } from "./writes"
+import { HOUSE_PUBLISHER, isEastAfrica, shipsTo } from "@maktabah/shared"
 
 export type CartLineRow = {
   id: string
@@ -280,6 +281,45 @@ export function clampQuantity(quantity: unknown): number {
 }
 
 export class CartError extends Error {}
+
+/** Whether a variant can be delivered to a country; see `shipsTo`. */
+export async function variantShipsTo(db: D1, variantId: string, country: string): Promise<boolean> {
+  if (isEastAfrica(country)) return true
+  const row = await db
+    .prepare(
+      `SELECT p.delivery_type, b.publisher
+         FROM variant v JOIN product p ON p.id = v.product_id
+         LEFT JOIN book b ON b.product_id = p.id
+        WHERE v.id = ?1`
+    )
+    .bind(variantId)
+    .first<{ delivery_type: string | null; publisher: string | null }>()
+  return !row || shipsTo(country, { publisher: row.publisher, digital: row.delivery_type === "digital" })
+}
+
+/** Titles in a cart that cannot be delivered to a country. */
+export async function cartTitlesNotShippingTo(db: D1, cartId: string, country: string): Promise<string[]> {
+  if (isEastAfrica(country)) return []
+  const { results } = await db
+    .prepare(
+      `SELECT ci.title, p.delivery_type, b.publisher
+         FROM cart_item ci
+         JOIN variant v ON v.id = ci.variant_id
+         JOIN product p ON p.id = v.product_id
+         LEFT JOIN book b ON b.product_id = p.id
+        WHERE ci.cart_id = ?1`
+    )
+    .bind(cartId)
+    .all<{ title: string; delivery_type: string | null; publisher: string | null }>()
+  return results
+    .filter((row) => !shipsTo(country, { publisher: row.publisher, digital: row.delivery_type === "digital" }))
+    .map((row) => row.title)
+}
+
+export function notShippingMessage(titles: string[]): string {
+  const list = titles.map((title) => `"${title}"`).join(", ")
+  return `Outside East Africa we can only send books published by ${HOUSE_PUBLISHER}. Please remove ${list} from your cart, or deliver to an East African address.`
+}
 
 /**
  * Adds a variant to the cart, or increases the quantity if it is already
@@ -618,15 +658,15 @@ export async function listShippingOptions(
           : null
       const base = countyPrices ? Number(countyPrices[county]) : Number(option.amount_minor || 0)
       const currency = countyPrices ? "kes" : option.currency_code || BASE_CURRENCY
-      const amount =
+      // convert() only reads base-currency amounts; a rate set in KES is not USD.
+      const inCartCurrency = (minor: number) =>
         currency === input.currency
-          ? base
-          : convert(base, input.currency, rates)
-      const threshold = option.free_above_minor
-        ? currency === input.currency
-          ? Number(option.free_above_minor)
-          : convert(Number(option.free_above_minor), input.currency, rates)
-        : null
+          ? minor
+          : currency === BASE_CURRENCY
+            ? convert(minor, input.currency, rates)
+            : convertBetween(minor, currency, input.currency, rates) ?? minor
+      const amount = inCartCurrency(base)
+      const threshold = option.free_above_minor ? inCartCurrency(Number(option.free_above_minor)) : null
       const free = threshold !== null && input.subtotalMinor >= threshold
       return {
         id: option.id,

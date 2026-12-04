@@ -8,6 +8,8 @@ import {
   addLine,
   activeMpesaCheckout,
   applyPromotion,
+  cardCurrencySupported,
+  getCart,
   listPaymentChoices,
   moveCartToRegion,
   removeLine,
@@ -29,7 +31,7 @@ import { saveCustomerAddress } from "@/lib/auth"
 import { REGION_COOKIE } from "@/lib/config"
 import { LIMITS, throttle } from "@/lib/rate-limit"
 import { currentRegion } from "@/lib/region-context"
-import { CartError, clampQuantity, findCountyTown, mpesa } from "@maktabah/db"
+import { CartError, cartTitlesNotShippingTo, clampQuantity, findCountyTown, mpesa, notShippingMessage } from "@maktabah/db"
 import { db } from "@/lib/db"
 import { resolveRegion } from "@maktabah/shared"
 import { manualRegion } from "@/lib/region"
@@ -220,6 +222,11 @@ export async function saveAddressAction(_prev: FormState, formData: FormData): P
   if (!target.canShip) {
     return { error: "We don't ship to that country yet. Contact us and we'll try to help." }
   }
+  const cart = await getCart()
+  const blocked = cart ? await cartTitlesNotShippingTo(await db(), cart.id, address.country_code) : []
+  if (blocked.length) {
+    return { error: notShippingMessage(blocked) }
+  }
 
   try {
     if (target.currency !== current.currency) {
@@ -294,6 +301,14 @@ export async function startPaymentAction(input: {
   try {
     if (input.providerId === "pp_daraja_daraja" && await activeMpesaCheckout()) {
       return { kind: "mpesa" }
+    }
+    // Paystack charges only KES, so paying by card moves any other cart to
+    // Kenyan shillings first; delivery is then re-priced in KES as well.
+    if (input.providerId === "paystack") {
+      const cart = await getCart()
+      if (cart?.currency_code && !cardCurrencySupported(cart.currency_code)) {
+        await moveCartToRegion("kes")
+      }
     }
     const problem = await prepare(input.optionId, input.providerId)
     if (problem) {

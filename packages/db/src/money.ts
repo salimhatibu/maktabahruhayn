@@ -55,6 +55,27 @@ export function convert(baseMinor: number, currency: string, rates: Record<strin
 }
 
 /**
+ * Converts between any two currencies at the latest rates, rounding up so a
+ * charge passed on is always covered. Null when either rate is missing.
+ */
+export function convertBetween(
+  amountMinor: number,
+  from: string,
+  to: string,
+  rates: Record<string, number>
+): number | null {
+  const source = from.toLowerCase()
+  const target = to.toLowerCase()
+  if (source === target) return amountMinor
+  const rateOf = (code: string) => (code === BASE_CURRENCY ? 1 : rates[code])
+  const a = rateOf(source)
+  const b = rateOf(target)
+  if (!a || !b || !Number.isFinite(a) || !Number.isFinite(b) || a <= 0 || b <= 0) return null
+  const minor = Math.ceil((amountMinor / a) * b)
+  return WHOLE_UNIT.has(target) ? Math.ceil(minor / 100) * 100 : minor
+}
+
+/**
  * Converts an amount already expressed in `currency` back into the base
  * currency. The editor prices in KES, but the storefront converts outwards
  * from the base row, so a price set in the admin has to be written as a base

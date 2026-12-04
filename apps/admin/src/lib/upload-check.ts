@@ -34,3 +34,27 @@ export function randomKey(prefix: string, name: string): string {
   const safe = name.replace(/[^a-zA-Z0-9.\-_]/g, "-").slice(-80)
   return `${prefix}${crypto.randomUUID()}-${safe}`
 }
+
+/**
+ * Whether the first bytes match the declared kind, so a renamed file (an
+ * HTML page called book.pdf) is refused. Returns a message, or null when fine.
+ */
+export function checkDigitalBytes(type: string, head: Uint8Array): string | null {
+  const ascii = (from: number, to: number) => String.fromCharCode(...head.slice(from, to))
+  const zip = head[0] === 0x50 && head[1] === 0x4b && head[2] === 0x03 && head[3] === 0x04
+  switch (type) {
+    case "application/pdf":
+      return ascii(0, 1024).includes("%PDF-") ? null : "this is not a PDF file."
+    case "application/epub+zip":
+      return zip && ascii(30, 200).includes("application/epub+zip") ? null : "this is not a valid EPUB file."
+    case "application/zip":
+      return zip ? null : "this is not a ZIP file."
+    case "audio/mpeg":
+      return ascii(0, 3) === "ID3" || (head[0] === 0xff && (head[1] & 0xe0) === 0xe0) ? null : "this is not an MP3 file."
+    case "audio/mp4":
+    case "video/mp4":
+      return ascii(4, 8) === "ftyp" ? null : "this is not an MP4 or M4A file."
+    default:
+      return null
+  }
+}

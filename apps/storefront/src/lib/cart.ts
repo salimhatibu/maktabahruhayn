@@ -5,6 +5,14 @@ import {
   beginMpesaCheckout,
   beginPaystackPayment,
   cancelUnsentMpesaCheckout,
+  cartTitlesNotShippingTo,
+  convertBetween,
+  INTERNATIONAL_FLAT_RATE,
+  INTERNATIONAL_SHIPPING,
+  luluCartLines,
+  notShippingMessage,
+  quoteLuluShipping,
+  variantShipsTo,
   confirmPaystackTransaction,
   CartError,
   convert,
@@ -35,7 +43,8 @@ import {
   type CartRow,
   type D1,
 } from "@maktabah/db"
-import { resolveRegion } from "@maktabah/shared"
+import { HOUSE_PUBLISHER, isEastAfrica, resolveRegion } from "@maktabah/shared"
+import { luluConfig } from "./lulu"
 import { getAuthToken } from "./auth"
 import { AFFILIATE_COOKIE, CART_COOKIE, LAST_ORDER_COOKIE, mediaUrl, siteUrl } from "./config"
 import { db } from "./db"
@@ -231,12 +240,35 @@ async function cartId(): Promise<string | null> {
   return (await cookies()).get(CART_COOKIE)?.value || null
 }
 
+/**
+ * A started card payment holds the cart's prices, so a shopper who left
+ * Paystack's page would otherwise keep the old prices for a day. Paystack is
+ * asked, never assumed: only an attempt it reports as unpaid is let go.
+ */
+async function releaseAbandonedCardPayments(database: D1, id: string) {
+  const secret = paystackSecret()
+  if (!secret) return
+  const { results } = await database
+    .prepare(`SELECT reference FROM payment WHERE cart_id = ?1 AND provider = 'paystack' AND status = 'pending' AND order_id IS NULL`)
+    .bind(id)
+    .all<{ reference: string }>()
+  for (const { reference } of results) {
+    try {
+      const tx = await paystack.verifyTransaction(secret, reference)
+      if (tx.status !== "success") await confirmPaystackTransaction(database, tx)
+    } catch (error) {
+      console.error("Could not check a card payment with Paystack", reference, error)
+    }
+  }
+}
+
 export async function getCart(): Promise<Cart | null> {
   const id = await cartId()
   if (!id) {
     return null
   }
   const database = await db()
+  await releaseAbandonedCardPayments(database, id)
   // The cart follows the catalogue while the shopper is still shopping.
   await refreshCart(database, id).catch((error) => console.error("Could not bring the cart up to date", id, error))
   const row = await dbGetCart(database, id)
@@ -285,8 +317,14 @@ export async function ensureCart(): Promise<Cart> {
 }
 
 export async function addLine(variantId: string, quantity = 1) {
-  const cart = await ensureCart()
-  await dbAddLine(await db(), cart.id, variantId, quantity, cart.currency_code || "usd")
+  const database = await db()
+  const existing = await getCart()
+  const country = String(existing?.shipping_address?.country_code || (await currentRegion()).country)
+  if (!(await variantShipsTo(database, variantId, country))) {
+    throw new CartError(`Outside East Africa we can only send books published by ${HOUSE_PUBLISHER}.`)
+  }
+  const cart = existing || (await ensureCart())
+  await dbAddLine(database, cart.id, variantId, quantity, cart.currency_code || "usd")
   return getCart()
 }
 
@@ -422,6 +460,9 @@ export async function listShippingOptions(id: string): Promise<ShippingOption[]>
   if (row.lines.length && !row.requiresShipping) {
     return [{ id: DIGITAL_DELIVERY_ID, name: "Digital delivery (no shipping)", amount: 0, price_type: "flat" }]
   }
+  if (row.countryCode && !isEastAfrica(row.countryCode)) {
+    return internationalOptions(database, row)
+  }
   const options = await dbListShippingOptions(database, {
     countryCode: row.countryCode,
     currency: row.currency,
@@ -443,6 +484,55 @@ export async function listShippingOptions(id: string): Promise<ShippingOption[]>
   }
 
   return flat
+}
+
+/**
+ * Outside East Africa our own titles are printed and shipped by Lulu, so the
+ * shopper pays what Lulu charges to ship them. When Lulu cannot quote (a book
+ * without a Lulu package, an incomplete address, Lulu unreachable) the flat
+ * international rate applies instead.
+ */
+async function internationalOptions(database: D1, row: CartRow): Promise<ShippingOption[]> {
+  const rates = await getFxRates(database)
+  const inCart = (minor: number, currency: string) => convertBetween(minor, currency, row.currency, rates)
+  const priced = (id: string, minor: number | null): ShippingOption | null =>
+    minor === null
+      ? null
+      : { id, name: INTERNATIONAL_SHIPPING[id].name, amount: row.totals.freeShipping ? 0 : toMajor(minor), price_type: "flat" }
+
+  const config = luluConfig()
+  const lines = config ? await luluCartLines(database, row.id) : null
+  const address = (row.shippingAddress || {}) as Record<string, string>
+  if (config && lines) {
+    const province = String(address.province || "").trim()
+    const quotes = await Promise.all(
+      (["lulu-mail", "lulu-express"] as const).map(async (id) => {
+        try {
+          const quote = await quoteLuluShipping(config, {
+            line_items: lines,
+            shipping_address: {
+              street1: String(address.address_1 || "").slice(0, 30),
+              city: String(address.city || ""),
+              country_code: String(row.countryCode).toUpperCase(),
+              postcode: String(address.postal_code || ""),
+              phone_number: String(address.phone || ""),
+              ...(/^[A-Za-z0-9]{1,3}$/.test(province) ? { state_code: province.toUpperCase() } : {}),
+            },
+            shipping_option: INTERNATIONAL_SHIPPING[id].level,
+          })
+          return priced(id, inCart(quote.amountMinor, quote.currency))
+        } catch (error) {
+          console.error("Lulu could not quote shipping", row.id, id, error)
+          return null
+        }
+      })
+    )
+    const offered = quotes.filter((option): option is ShippingOption => Boolean(option))
+    if (offered.length) return offered
+  }
+
+  const flat = priced("intl-flat", inCart(INTERNATIONAL_FLAT_RATE.amountMinor, INTERNATIONAL_FLAT_RATE.currency))
+  return flat ? [flat] : [await standardDelivery(database, row)]
 }
 
 /**
@@ -525,9 +615,19 @@ const PAYMENT_LABELS: Record<string, Omit<PaymentChoice, "id">> = {
   },
 }
 
-/** Whether card payment works for this cart's currency (a Kenyan Paystack account charges KES or USD). */
+/** Whether card payment works for this cart's currency (the Paystack account charges KES only). */
 export function cardCurrencySupported(currency: string) {
   return (paystack.PAYSTACK_CURRENCIES as readonly string[]).includes(currency.toLowerCase())
+}
+
+/** Kenyan shillings per unit of `currency`, for showing what a card payment comes to in KES; null if not needed. */
+export async function cardKesRate(currency: string): Promise<number | null> {
+  if (cardCurrencySupported(currency)) return null
+  const rates = await getFxRates(await db())
+  const code = currency.toLowerCase()
+  const from = code === "usd" ? 1 : rates[code]
+  const kes = rates.kes
+  return from > 0 && kes > 0 && Number.isFinite(from) && Number.isFinite(kes) ? kes / from : null
 }
 
 /** Payment methods the shopper's region offers, from configuration. */
@@ -536,7 +636,7 @@ export async function listPaymentChoices(): Promise<PaymentChoice[]> {
   const currency = cart?.currency_code || region.currency
   const ids = [
     ...(region.mpesa && currency.toLowerCase() === "kes" && mpesaConfig() ? ["pp_daraja_daraja"] : []),
-    ...(paystackSecret() && cardCurrencySupported(currency) ? ["paystack"] : []),
+    ...(paystackSecret() && (cardCurrencySupported(currency) || (await cardKesRate(currency))) ? ["paystack"] : []),
   ]
   return ids.map((id) => ({ id, ...PAYMENT_LABELS[id] }))
 }
@@ -638,6 +738,10 @@ async function confirmCartBeforePaying(database: Awaited<ReturnType<typeof db>>,
   if (changes.some((c) => c.kind !== "details")) {
     throw new CartError("Something in your cart changed: a price was updated or a book is no longer available. Please check your cart before paying.")
   }
+  const row = await dbGetCart(database, id)
+  const country = String(row?.shippingAddress?.country_code || row?.countryCode || "")
+  const blocked = row ? await cartTitlesNotShippingTo(database, id, country) : []
+  if (blocked.length) throw new CartError(notShippingMessage(blocked))
 }
 
 /**
@@ -654,16 +758,21 @@ export async function startPaystackCheckout(): Promise<string> {
   await confirmCartBeforePaying(database, id)
   const row = await dbGetCart(database, id)
   if (!row) throw new CartError("Your cart has expired. Please add your books again.")
-  if (!cardCurrencySupported(row.currency)) {
-    throw new CartError("Card payments are available in Kenyan shillings or US dollars. Please switch your currency.")
-  }
   const problem = notReadyForPayment(toCart(row))
   if (problem) throw new CartError(problem)
   if (!row.email) throw new CartError("Add your email address first.")
+  if (!cardCurrencySupported(row.currency)) {
+    throw new CartError("Card payments are charged in Kenyan shillings. Please try again.")
+  }
 
   const reference = paystack.paystackReference(newId("card"))
   try {
-    await beginPaystackPayment(database, { cartId: id, reference, amountMinor: row.totals.totalMinor, currency: row.currency })
+    await beginPaystackPayment(database, {
+      cartId: id,
+      reference,
+      amountMinor: row.totals.totalMinor,
+      currency: row.currency,
+    })
   } catch (error) {
     if (/M-Pesa payment is being processed/.test(String(error))) {
       throw new CartError("An M-Pesa payment is already being processed. Please wait or contact us.")

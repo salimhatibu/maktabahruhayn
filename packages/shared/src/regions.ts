@@ -23,6 +23,25 @@ export const BASE_CURRENCY = "usd"
 /** Destinations we never ship to (comprehensive sanctions, no postal service). */
 export const NO_SHIPPING = ["aq", "bv", "cu", "hm", "ir", "kp", "sy", "um"]
 
+/** Where the shop delivers from its own stock: the East African Community. */
+export const EAST_AFRICA = ["ke", "ug", "tz", "rw", "bi", "ss", "cd", "so"]
+
+/** Our own titles are printed on demand by Lulu, so they alone ship beyond East Africa. */
+export const HOUSE_PUBLISHER = "Maktabah Ruhayn"
+
+export function isEastAfrica(country?: string | null): boolean {
+  return EAST_AFRICA.includes((country || "").trim().toLowerCase())
+}
+
+export function isHousePublished(publisher?: string | null): boolean {
+  return (publisher || "").trim().toLowerCase() === HOUSE_PUBLISHER.toLowerCase()
+}
+
+/** Whether a title can be sent to a country: digital items go anywhere. */
+export function shipsTo(country: string | null | undefined, item: { publisher?: string | null; digital?: boolean }): boolean {
+  return Boolean(item.digital) || isEastAfrica(country) || isHousePublished(item.publisher)
+}
+
 export const CURRENCY_REGIONS: CurrencyRegion[] = [
   { name: "Kenya", currency: "kes", countries: ["ke"], payments: ["daraja_daraja"] },
   { name: "Uganda", currency: "ugx", countries: ["ug"], payments: [] },

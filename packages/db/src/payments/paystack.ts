@@ -8,8 +8,8 @@
  */
 const API = "https://api.paystack.co"
 
-/** Currencies a Kenyan Paystack account can charge. */
-export const PAYSTACK_CURRENCIES = ["kes", "usd"] as const
+/** Currencies this Paystack account can charge. */
+export const PAYSTACK_CURRENCIES = ["kes"] as const
 
 export type PaystackTransaction = {
   reference: string

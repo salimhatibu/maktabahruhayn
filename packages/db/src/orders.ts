@@ -1,5 +1,6 @@
 import { DIGITAL_DELIVERY_ID, getCart, type CartRow } from "./cart"
 import type { D1, D1Statement } from "./client"
+import { INTERNATIONAL_SHIPPING } from "./lulu"
 import { newId } from "./writes"
 
 export type PlaceOrderInput = {
@@ -306,7 +307,9 @@ export async function shippingMethodFor(db: D1, cart: CartRow) {
     ? { name: "Digital delivery", provider: "digital" }
     : cart.shippingOptionId === STANDARD_SHIPPING_ID
       ? { name: "Standard delivery", provider: "manual" }
-      : await db
+      : INTERNATIONAL_SHIPPING[cart.shippingOptionId]
+        ? { name: INTERNATIONAL_SHIPPING[cart.shippingOptionId].name, provider: "lulu" }
+        : await db
         .prepare(`SELECT name, provider FROM shipping_option WHERE id = ?1`)
         .bind(cart.shippingOptionId)
         .first<{ name: string; provider: string }>()

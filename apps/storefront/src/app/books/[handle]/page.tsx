@@ -27,6 +27,9 @@ import {
 import { currentLocale, t } from "@/lib/i18n"
 import type { BookView } from "@/lib/view-types"
 import { currentRegion } from "@/lib/region-context"
+import { db } from "@/lib/db"
+import { variantShipsTo } from "@maktabah/db"
+import { HOUSE_PUBLISHER } from "@maktabah/shared"
 import { WriteReview } from "./reviews"
 
 type Props = {
@@ -161,7 +164,8 @@ export default async function BookPage({ params, searchParams }: Props) {
     ["ISBN-10", meta?.isbn_10 || null],
   ]
 
-  const buyable = selected?.price && canPurchase(selected.availability)
+  const shipsHere = selected ? await variantShipsTo(await db(), selected.variantId, region.country) : true
+  const buyable = shipsHere && selected?.price && canPurchase(selected.availability)
   const status = selected?.availability.status
 
   return (
@@ -231,7 +235,7 @@ export default async function BookPage({ params, searchParams }: Props) {
             <PhoneIcon size={18} />
             {region.mpesa
               ? "Pay with M-Pesa or card at checkout. Prices in Kenyan shillings."
-              : `Prices in ${region.currency.toUpperCase()}, the currency you'll be charged in.`}
+              : `Prices in ${region.currency.toUpperCase()}. Paying by card switches your order to Kenyan shillings.`}
           </p>
 
           {book.formats.length ? (
@@ -307,6 +311,16 @@ export default async function BookPage({ params, searchParams }: Props) {
                 label={status === "preorder" ? t(locale, "product.preorder") : t(locale, "product.add_to_cart")}
                 className="btn btn-primary btn-wide"
               />
+            ) : !shipsHere ? (
+              <>
+                <button type="button" className="btn btn-primary btn-wide" disabled>
+                  Available in East Africa only
+                </button>
+                <p className="form-error">
+                  Outside East Africa we can only send books published by {HOUSE_PUBLISHER}. Change your country to
+                  an East African one to order this title.
+                </p>
+              </>
             ) : status === "out_of_stock" ? (
               <NotifyMe productId={book.id} variantId={selected?.variantId} />
             ) : (

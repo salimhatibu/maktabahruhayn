@@ -6,7 +6,7 @@ import { getCustomer, paymentPreference } from "@/lib/auth"
 import {
   getCart,
   activeMpesaCheckout,
-  cardCurrencySupported,
+  cardKesRate,
   completedMpesaCheckout,
   hasUnresolvedManualMpesaPayment,
   listPaymentChoices,
@@ -17,7 +17,6 @@ import {
 import { countryName, formatMoney } from "@/lib/format"
 import { getFreeShipping } from "@/lib/catalogue"
 import { currentRegion, listShippingCountries } from "@/lib/region-context"
-import { paystackSecret } from "@/lib/payments"
 import { getSiteConfig } from "@/lib/site-config"
 import { AddressForm, CompletedPaymentRedirect, DeliveryPaymentForm } from "./forms"
 import { CheckoutSummaryRows, ShippingSelection } from "./shipping-selection"
@@ -59,12 +58,13 @@ export default async function CheckoutPage({
   const onDelivery = hasAddress && step !== "address"
   const currency = summary.currency
 
-  const [threshold, options, payments, manualPaymentPending, mpesaPaymentPending] = await Promise.all([
+  const [threshold, options, payments, manualPaymentPending, mpesaPaymentPending, cardRate] = await Promise.all([
     getFreeShipping(currency),
     onDelivery ? listShippingOptions(cart.id).catch(() => []) : Promise.resolve([]),
     onDelivery ? listPaymentChoices() : Promise.resolve([]),
     onDelivery ? hasUnresolvedManualMpesaPayment() : Promise.resolve(false),
     onDelivery ? activeMpesaCheckout() : Promise.resolve(false),
+    onDelivery ? cardKesRate(currency) : Promise.resolve(null),
   ])
 
   const shippingMethod = cart.shipping_methods?.[0]
@@ -168,11 +168,7 @@ export default async function CheckoutPage({
                   manualPaymentPending={manualPaymentPending}
                   mpesaPaymentPending={mpesaPaymentPending}
                   defaultPhone={address.phone || ""}
-                  cardNotice={
-                    paystackSecret() && !cardCurrencySupported(currency)
-                      ? "Card payments are charged in US dollars or Kenyan shillings. To pay by card, switch your currency to USD or KES at the top of the page."
-                      : null
-                  }
+                  cardKesRate={cardRate}
                 />
               </section>
             </>

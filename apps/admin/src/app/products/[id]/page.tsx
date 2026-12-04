@@ -961,8 +961,16 @@ const ProductEditorPage = () => {
     if (!meta.data || (!isNew && !product)) {
       return;
     }
+    // "New digital product" (from the Digital Products page) starts as a
+    // digital download with no stock to count.
+    const digital =
+      isNew &&
+      new URLSearchParams(window.location.search).get("type") === "digital";
+    const blank = blankForm(meta.data);
     const base = isNew
-      ? blankForm(meta.data)
+      ? digital
+        ? { ...blank, delivery_type: "digital" as const, track_inventory: false }
+        : blank
       : toForm(product as LoadedProduct, meta.data);
     const next = isNew && copyFrom ? copyFrom : base;
     setForm(next);
@@ -2363,8 +2371,8 @@ function DigitalFileUpload({
   return (
     <div className="flex flex-col gap-3">
       <Text size="small" className="text-ui-fg-subtle">
-        No parcel is shipped. Upload the digital file customers will receive
-        after purchase.
+        No parcel is shipped. Upload the PDF, EPUB or audio file; buyers read
+        or play it in their Digital Products library and cannot download it.
       </Text>
       {url ? (
         <div className="border-ui-border-base bg-ui-bg-subtle flex items-center justify-between gap-3 rounded-lg border px-4 py-3">

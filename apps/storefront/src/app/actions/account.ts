@@ -491,7 +491,7 @@ export async function verifyEmailAction(_prev: VerifyEmailState, formData: FormD
     }
   }
   revalidatePath("/account", "layout")
-  redirect("/account/cards?verified=1")
+  redirect("/account/library?verified=1")
 }
 
 const RESET_SENT =

@@ -1,7 +1,7 @@
 import type { Metadata } from "next"
 import Link from "next/link"
 import { notFound, redirect } from "next/navigation"
-import { cardDecksInOrder } from "@maktabah/db"
+import { LIBRARY_PATH, digitalItemsInOrder } from "@maktabah/db"
 import { OrderDetails } from "@/components/order-details"
 import { getCustomer, getOrder } from "@/lib/auth"
 import { db } from "@/lib/db"
@@ -19,19 +19,19 @@ export default async function AccountOrderPage({ params }: { params: Promise<{ i
     notFound()
   }
   const paid = order.payment_status === "captured" && order.status !== "cancelled"
-  const hasCards = paid && (await cardDecksInOrder(await db(), order.id)).length > 0
+  const hasDigital = paid && (await digitalItemsInOrder(await db(), order.id)) > 0
   return (
     <main className="wrap section-pad">
       <p>
         <Link href="/account">← Back to My Account</Link>
       </p>
-      {hasCards ? (
+      {hasDigital ? (
         <section className="panel">
-          <h2 className="panel-title">Your Ta&rsquo;aruf Cards</h2>
-          <p className="muted">Your cards are read online here in your account. There is no file to download.</p>
+          <h2 className="panel-title">Your digital products</h2>
+          <p className="muted">They open in your Digital Products library, here in your account. There is nothing to download.</p>
           <p>
-            <Link href="/account/cards" className="btn btn-primary">
-              Open Ta&rsquo;aruf Cards
+            <Link href={LIBRARY_PATH} className="btn btn-primary">
+              Open Digital Products
             </Link>
           </p>
         </section>

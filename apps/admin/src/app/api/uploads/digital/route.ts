@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { getCloudflareContext } from "@opennextjs/cloudflare"
-import { digitalType, randomKey } from "@/lib/upload-check"
+import { checkDigitalBytes, digitalType, randomKey } from "@/lib/upload-check"
+
+import { PRIVATE_FILE_SCHEME } from "@maktabah/db"
 
 type MediaBucket = {
   put(
@@ -14,11 +16,11 @@ const MAX_BYTES = 100 * 1024 * 1024
 
 export async function POST(request: NextRequest) {
   const { env } = await getCloudflareContext({ async: true })
-  const bucket = (env as unknown as { MEDIA?: MediaBucket }).MEDIA
+  const { LIBRARY, MEDIA } = env as unknown as { LIBRARY?: MediaBucket; MEDIA?: MediaBucket }
   const publicUrl = (process.env.R2_PUBLIC_URL || "").replace(/\/+$/, "")
-  if (!bucket || !publicUrl) {
+  if (!LIBRARY && (!MEDIA || !publicUrl)) {
     return NextResponse.json(
-      { message: "Media storage is not configured. Add the MEDIA bucket and R2_PUBLIC_URL." },
+      { message: "Digital file storage is not configured. Add the LIBRARY bucket binding." },
       { status: 503 }
     )
   }
@@ -36,15 +38,23 @@ export async function POST(request: NextRequest) {
   if (!type) {
     return NextResponse.json({ message: "Upload a PDF, EPUB, ZIP, MP3, M4A or MP4 file." }, { status: 415 })
   }
-  // A random key, so a paid download cannot be found by guessing its name or
-  // upload time; served as an attachment of a fixed type, never rendered.
-  const key = randomKey("digital/", file.name)
-  await bucket.put(key, await file.arrayBuffer(), {
-    httpMetadata: {
-      contentType: type,
-      contentDisposition: `attachment; filename="${file.name.replace(/[^a-zA-Z0-9.\-_ ]/g, "_").slice(-100)}"`,
-    },
-  })
+  const bytes = await file.arrayBuffer()
+  const problem = checkDigitalBytes(type, new Uint8Array(bytes.slice(0, 1024)))
+  if (problem) return NextResponse.json({ message: `${file.name}: ${problem}` }, { status: 415 })
 
-  return NextResponse.json({ url: `${publicUrl}/${key}`, name: file.name, size: file.size })
+  const httpMetadata = {
+    contentType: type,
+    contentDisposition: `attachment; filename="${file.name.replace(/[^a-zA-Z0-9.\-_ ]/g, "_").slice(-100)}"`,
+  }
+  // The private bucket has no public hostname: the file is only ever read by
+  // the storefront's owner-checked route. Without it (an older deployment)
+  // the file goes to the public bucket under a random key, as before.
+  if (LIBRARY) {
+    const key = randomKey("library/", file.name)
+    await LIBRARY.put(key, bytes, { httpMetadata })
+    return NextResponse.json({ url: `${PRIVATE_FILE_SCHEME}${key}`, name: file.name, size: file.size, private: true })
+  }
+  const key = randomKey("digital/", file.name)
+  await MEDIA!.put(key, bytes, { httpMetadata })
+  return NextResponse.json({ url: `${publicUrl}/${key}`, name: file.name, size: file.size, private: false })
 }

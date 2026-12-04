@@ -3,7 +3,9 @@ import Link from "next/link"
 import { redirect } from "next/navigation"
 import { logoutAction } from "@/app/actions/account"
 import { orderStatusLabel } from "@/components/order-details"
+import { LIBRARY_PATH, hasLibrary } from "@maktabah/db"
 import { getCustomer, listOrders, paymentPreference } from "@/lib/auth"
+import { db } from "@/lib/db"
 import { formatMoney } from "@/lib/format"
 import { currentRegion, listShippingCountries } from "@/lib/region-context"
 import { AddressBook, ChangePasswordForm, PaymentPreferenceForm, ProfileForm, ResendVerificationForm, type SavedAddress } from "./forms"
@@ -24,7 +26,12 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
   if (!customer) {
     redirect("/account/login?next=/account")
   }
-  const [orders, countries, region] = await Promise.all([listOrders().catch(() => []), Promise.resolve(listShippingCountries()), currentRegion()])
+  const [orders, countries, region, library] = await Promise.all([
+    listOrders().catch(() => []),
+    Promise.resolve(listShippingCountries()),
+    currentRegion(),
+    db().then((database) => hasLibrary(database, customer.id)).catch(() => false),
+  ])
   const preference = paymentPreference(customer)
   const addresses: SavedAddress[] = (customer.addresses || [])
     .map((a) => ({
@@ -101,8 +108,9 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
             {s.label}
           </a>
         ))}
+        {/* Only customers who have bought something digital see the library. */}
+        {library ? <Link href={LIBRARY_PATH}>Digital Products</Link> : null}
         <Link href="/wishlist">Wishlist</Link>
-        <Link href="/account/cards">Ta&rsquo;aruf Cards</Link>
       </nav>
 
       <section id="orders" className="panel account-section">

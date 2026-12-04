@@ -8,6 +8,7 @@ import { newId } from "./writes"
 
 /** Where Ta'aruf Cards are read; sign-in is required there. */
 export const TAARUF_CARDS_PATH = "/account/cards"
+export const LIBRARY_PATH = "/account/library"
 
 export type OrderNotificationEvent = "order_placed" | "order_completed" | "review_request" | "digital_delivery"
 
@@ -95,7 +96,7 @@ async function sendOrderNotification(
     }
   }
   const template = event === "digital_delivery"
-    ? { enabled: true, subject: "Your digital books for order #{{order.display_id}} are ready", body: `Assalamu alaikum {{customer.first_name}},\n\nJazakAllahu khayran for your order. Your payment is confirmed and your digital books are ready for you:\n\n{{digital.links}}\n\n${hasCards ? "Ta’aruf Cards are read online in your account: sign in, or create an account, with this email address to open them.\n\n" : ""}We hope they bring you much benefit. Please keep your personal reading links private. If you have any trouble opening a book, simply reply to this email and we’ll be glad to help.\n\nWith warm wishes,\n{{store.name}}` }
+    ? { enabled: true, subject: "Your digital books for order #{{order.display_id}} are ready", body: `Assalamu alaikum {{customer.first_name}},\n\nJazakAllahu khayran for your order. Your payment is confirmed and your digital products are waiting in your Digital Products library:\n\n{{digital.links}}\n\nThey open in your account: sign in, or create an account, with this email address to read them. They are licensed to you personally, so please don’t share them.\n\nWe hope they bring you much benefit. If you have any trouble opening a book, simply reply to this email and we’ll be glad to help.\n\nWith warm wishes,\n{{store.name}}` }
     : settings.email?.templates?.[event] ?? DEFAULT_SETTINGS.email.templates[event]
   if (!template.enabled) return { ok: true }
 
@@ -132,9 +133,10 @@ async function sendOrderNotification(
   const reviewButtons = (reviewLinks?.results ?? []).map((item) =>
     `<p style="margin:10px 0">${button(`${storeUrl}/books/${encodeURIComponent(item.handle)}#reviews`, `Write a review: ${item.title}`)}</p>`
   ).join("")
+  // Links open the signed-in library, never the file: a forwarded email unlocks nothing.
   const digitalLinks = fileItems.map((item) => ({
     title: item.product_title,
-    url: `${storeUrl}/digital/${encodeURIComponent(orderId)}/${encodeURIComponent(item.id)}`,
+    url: `${storeUrl}${LIBRARY_PATH}/${encodeURIComponent(item.handle)}`,
   }))
   if (hasCards) digitalLinks.push({ title: "Ta'aruf Cards", url: `${storeUrl}${TAARUF_CARDS_PATH}` })
   values["digital.links"] = digitalLinks.map((item) => `${item.title}: ${item.url}`).join("\n")

@@ -4,7 +4,7 @@ import { PencilSquare, XMark } from "@medusajs/icons"
 import { Button, Container, Heading, Input, Label, Select, StatusBadge, Table, Text, toast } from "@medusajs/ui"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { use, useState } from "react"
+import { use, useCallback, useEffect, useState } from "react"
 import { api, dateTime, money, useApi } from "@/lib/api"
 
 /** How each payment provider is named to staff. */
@@ -137,6 +137,192 @@ function EditAddressModal({
         </div>
       </div>
     </div>
+  )
+}
+
+const LULU_STATUS_COLORS: Record<string, "green" | "orange" | "red" | "grey"> = {
+  CREATED: "grey",
+  UNPAID: "orange",
+  PAYMENT_IN_PROGRESS: "orange",
+  PRODUCTION_DELAYED: "orange",
+  PRODUCTION_READY: "orange",
+  IN_PRODUCTION: "orange",
+  SHIPPED: "green",
+  DELIVERED: "green",
+  REJECTED: "red",
+  CANCELED: "red",
+}
+
+type LuluPrintJobData = {
+  id: string
+  luluJobId: number
+  status: string
+  shippingLevel: string
+  trackingId: string | null
+  trackingUrl: string | null
+  error: string | null
+  createdAt: string
+}
+
+const SHIPPING_LEVELS = ["MAIL", "PRIORITY_MAIL", "GROUND", "EXPEDITED", "EXPRESS"] as const
+
+type LuluSuggestion = {
+  shippingLevel: string
+  lineItems: {
+    id: string
+    title: string
+    quantity: number
+    publicationId: string | null
+    podPackageId: string | null
+    coverUrl: string | null
+    interiorUrl: string | null
+  }[]
+}
+
+function LuluSection({ orderId }: { orderId: string }) {
+  const { data, loading, reload } = useApi<{
+    printJob: LuluPrintJobData | null
+    configured: boolean
+    suggestion?: LuluSuggestion
+  }>(`/api/orders/${orderId}/lulu`)
+  const [sending, setSending] = useState(false)
+  const [showForm, setShowForm] = useState(false)
+  const [shippingLevel, setShippingLevel] = useState<string>("MAIL")
+  const [contactEmail, setContactEmail] = useState("")
+
+  const suggestion = data?.suggestion
+  useEffect(() => {
+    if (suggestion) setShippingLevel(suggestion.shippingLevel)
+  }, [suggestion])
+
+  const sendToLulu = useCallback(async () => {
+    setSending(true)
+    try {
+      await api(`/api/orders/${orderId}/lulu`, {
+        method: "POST",
+        json: { shipping_level: shippingLevel, contact_email: contactEmail.trim() || undefined },
+      })
+      toast.success("Print job sent to Lulu")
+      setShowForm(false)
+      reload()
+    } catch (err) {
+      toast.error((err as Error).message)
+    } finally {
+      setSending(false)
+    }
+  }, [orderId, shippingLevel, contactEmail, reload])
+
+  const cancelJob = useCallback(async () => {
+    if (!confirm("Cancel this Lulu print job?")) return
+    setSending(true)
+    try {
+      await api(`/api/orders/${orderId}/lulu`, { method: "DELETE" })
+      toast.success("Lulu print job cancelled")
+      reload()
+    } catch (err) {
+      toast.error((err as Error).message)
+    } finally {
+      setSending(false)
+    }
+  }, [orderId, reload])
+
+  if (loading) return <Container className="bg-ui-bg-component h-24 animate-pulse" />
+  if (!data?.configured) return null
+
+  const job = data.printJob
+  const canResend = !job || ["CANCELED", "REJECTED"].includes(job.status)
+  const items = suggestion?.lineItems || []
+  const ready = (item: LuluSuggestion["lineItems"][number]) => Boolean(item.podPackageId && item.coverUrl && item.interiorUrl)
+
+  return (
+    <Container className="flex flex-col gap-2 px-6 py-4">
+      <div className="flex items-center justify-between">
+        <Heading level="h2">Lulu Print</Heading>
+        {job && (
+          <StatusBadge color={LULU_STATUS_COLORS[job.status] || "grey"}>
+            {job.status}
+          </StatusBadge>
+        )}
+      </div>
+
+      {job && !showForm ? (
+        <div className="flex flex-col gap-1">
+          <Text size="xsmall" className="text-ui-fg-subtle">
+            Job #{job.luluJobId} · {job.shippingLevel} · {dateTime(job.createdAt)}
+          </Text>
+          {job.trackingId ? (
+            <Text size="xsmall" className="text-ui-fg-subtle">
+              Tracking: {job.trackingUrl ? <a href={job.trackingUrl} target="_blank" rel="noreferrer" className="text-ui-fg-interactive">{job.trackingId}</a> : job.trackingId}
+            </Text>
+          ) : null}
+          {job.error ? (
+            <Text size="xsmall" className="text-ui-fg-error whitespace-pre-line break-words">{job.error}</Text>
+          ) : null}
+        </div>
+      ) : null}
+
+      {showForm ? (
+        <div className="flex flex-col gap-3">
+          {items.map((item) => (
+            <div key={item.id} className="flex flex-col gap-1 rounded border border-ui-border-base p-2">
+              <Text size="small" weight="plus">{item.title} × {item.quantity}</Text>
+              {ready(item) ? (
+                <Text size="xsmall" className="text-ui-fg-subtle break-all">
+                  {item.podPackageId} · cover and interior from Publishing
+                </Text>
+              ) : (
+                <Text size="xsmall" className="text-ui-fg-error">
+                  {item.publicationId ? "Its publication is missing files or a package ID." : "No publication is linked to this book."}{" "}
+                  <a href="/publishing" className="text-ui-fg-interactive">Set it up in Publishing</a>
+                </Text>
+              )}
+            </div>
+          ))}
+          <div>
+            <Label size="xsmall" weight="plus">Shipping</Label>
+            <Select size="small" value={shippingLevel} onValueChange={setShippingLevel}>
+              <Select.Trigger><Select.Value /></Select.Trigger>
+              <Select.Content>
+                {SHIPPING_LEVELS.map((level) => (
+                  <Select.Item key={level} value={level}>{level}</Select.Item>
+                ))}
+              </Select.Content>
+            </Select>
+          </div>
+          <div>
+            <Label size="xsmall" weight="plus">Contact email (optional)</Label>
+            <Input size="small" placeholder="Uses order email if empty" value={contactEmail} onChange={(e) => setContactEmail(e.target.value)} />
+          </div>
+          <div className="flex gap-2">
+            <Button size="small" disabled={sending || !items.length || !items.every(ready)} onClick={sendToLulu}>
+              {sending ? "Sending..." : "Send to Lulu"}
+            </Button>
+            <Button size="small" variant="secondary" onClick={() => setShowForm(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="mt-1 flex gap-2">
+          {!job ? <Text size="small" className="text-ui-fg-subtle">No print job for this order.</Text> : null}
+          {job ? (
+            <Button size="small" variant="secondary" disabled={sending} onClick={reload}>
+              Refresh
+            </Button>
+          ) : null}
+          {job?.status === "UNPAID" ? (
+            <Button size="small" variant="danger" disabled={sending} onClick={cancelJob}>
+              Cancel
+            </Button>
+          ) : null}
+          {canResend ? (
+            <Button size="small" variant="secondary" onClick={() => setShowForm(true)}>
+              {job ? "Send again" : "Send to Lulu"}
+            </Button>
+          ) : null}
+        </div>
+      )}
+    </Container>
   )
 }
 
@@ -380,6 +566,8 @@ export default function OrderPage({ params }: { params: Promise<{ id: string }> 
               </Text>
             ))}
           </Container>
+
+          <LuluSection orderId={id} />
 
           <Container className="flex flex-col gap-2 px-6 py-4">
             <Heading level="h2">Order emails</Heading>

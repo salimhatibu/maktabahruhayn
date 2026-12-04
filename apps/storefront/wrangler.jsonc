@@ -33,6 +33,12 @@
 			// Customers' review photos; the same bucket the admin uploads to.
 			"binding": "MEDIA",
 			"bucket_name": "maktabah-media"
+		},
+		{
+			// Paid digital products. Private: no public hostname; served only by
+			// /api/library/[handle]/file to a signed-in owner.
+			"binding": "LIBRARY",
+			"bucket_name": "maktabah-library"
 		}
 	],
 	// Runtime configuration. Wrangler copies these into process.env on each cold
@@ -71,6 +77,13 @@
 		"DARAJA_ENVIRONMENT": "production",
 		// Safaricom posts here; the token guards it, since Daraja cannot sign.
 		"DARAJA_CALLBACK_URL": "https://maktabahruhayn.com/api/payment/mpesa/callback",
+		// Lulu Print API. Checkout quotes Lulu's shipping for international
+		// orders, so the storefront needs the same key and secret as the admin:
+		//   wrangler secret put LULU_CLIENT_KEY
+		//   wrangler secret put LULU_CLIENT_SECRET
+		//   wrangler secret put LULU_WEBHOOK_SECRET   (the same API secret, to verify webhooks)
+		// Without them international orders pay the flat rate (GBP 6).
+		"LULU_ENVIRONMENT": "production"
 	},
 	// maktabahruhayn.com is attached to the router Worker (apps/router), which
 	// serves this Worker through a service binding; it is not attached here.

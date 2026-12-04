@@ -18,8 +18,10 @@
     "@maktabah/db": "workspace:^",
     "@maktabah/shared": "workspace:^",
     "@opennextjs/cloudflare": "1.20.17",
+    "epubjs": "0.3.93",
     "libphonenumber-js": "1.13.14",
     "next": "15.5.29",
+    "pdfjs-dist": "^5",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

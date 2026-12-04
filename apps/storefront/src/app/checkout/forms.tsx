@@ -164,7 +164,7 @@ export function DeliveryPaymentForm({
   manualPaymentPending,
   mpesaPaymentPending,
   defaultPhone,
-  cardNotice,
+  cardKesRate,
 }: {
   options: ShippingOption[]
   payments: PaymentChoice[]
@@ -175,8 +175,8 @@ export function DeliveryPaymentForm({
   manualPaymentPending: boolean
   mpesaPaymentPending: boolean
   defaultPhone: string
-  /** Shown when card payment exists but not in this cart's currency. */
-  cardNotice?: string | null
+  /** Kenyan shillings per unit of the cart currency, when a card is charged in KES instead. */
+  cardKesRate?: number | null
 }) {
   const router = useRouter()
   const { optionId, setOptionId, total } = useShippingSelection()
@@ -403,7 +403,9 @@ export function DeliveryPaymentForm({
                   <small>
                     {total === null
                       ? "Choose a delivery option before paying."
-                      : `You will pay ${formatMoney(total, currency)} on Paystack's secure page, then return here.`}
+                      : cardKesRate
+                        ? `Cards are charged in Kenyan shillings, so your order switches to KES when you pay: about ${formatMoney(Math.ceil((total * cardKesRate) / 10) * 10, "kes")} instead of ${formatMoney(total, currency)}. Paystack shows the exact amount before you pay.`
+                        : `You will pay ${formatMoney(total, currency)} on Paystack's secure page, then return here.`}
                   </small>
                 </div>
               ) : null}
@@ -450,10 +452,9 @@ export function DeliveryPaymentForm({
               ) : null}
             </div>
           ))
-        ) : cardNotice ? null : (
+        ) : (
           <p className="muted">No payment methods are configured for this region.</p>
         )}
-        {cardNotice ? <p className="muted card-notice">{cardNotice}</p> : null}
       </fieldset>
 
       <button type="submit" className="btn btn-primary btn-block" disabled={pending || !options.length || !payments.length}>

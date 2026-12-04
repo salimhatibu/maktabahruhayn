@@ -31,7 +31,8 @@ function contentSecurityPolicy(nonce: string) {
   return [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`,
-    "style-src 'self' 'unsafe-inline'",
+    // data: is for EPUB stylesheets, which the reader inlines from the book itself.
+    "style-src 'self' 'unsafe-inline' data:",
     "img-src 'self' data: blob: https:",
     "font-src 'self' data:",
     "connect-src 'self'",
