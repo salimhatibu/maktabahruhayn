@@ -945,7 +945,7 @@ await test("paid digital orders email one usable link and reject unpaid or misma
       sent++
       if (failSend) return new Response("unavailable", { status: 503 })
       const email = JSON.parse(request.body)
-      const link = `https://example.invalid/digital/${orderId}/${item.id}`
+      const link = `https://example.invalid/account/library/${B.handle}`
       assert.ok(email.html.includes(`href="${link}"`))
       assert.ok(email.text.includes(link))
       assert.ok(!email.html.includes("media.example.invalid"))
@@ -966,11 +966,12 @@ await test("paid digital orders email one usable link and reject unpaid or misma
     assert.equal((await lib.notifyOrder(db, orderId, "digital_delivery", config)).ok, true)
     assert.equal((await lib.notifyOrder(db, orderId, "digital_delivery", config)).ok, true)
     assert.equal(sent, 2)
+    // Old email links no longer serve the file: they send the reader to the signed-in library.
     const get = (oid, iid) => digitalRoute.GET(new Request("https://example.invalid"), { params: Promise.resolve({ orderId: oid, itemId: iid }) })
     const response = await get(orderId, item.id)
-    assert.equal(response.status, 200)
-    assert.equal(response.headers.get("content-disposition"), "inline")
-    assert.equal(await response.text(), "pdf data")
+    assert.equal(response.status, 303)
+    assert.equal(response.headers.get("location"), `https://example.invalid/account/library/${B.handle}`)
+    assert.equal(response.body, null)
     assert.equal((await get(orderId, "wrong-item")).status, 404)
     await db.prepare(`UPDATE "order" SET payment_status = 'refunded' WHERE id = ?1`).bind(orderId).run()
     assert.equal((await get(orderId, item.id)).status, 404)
@@ -1019,7 +1020,7 @@ await test("completing a paid order as admin sends digital access independently 
     const response = await adminOrderRoute.POST(request, { params: Promise.resolve({ id: placed.orderId }) })
     assert.equal(response.status, 200)
     assert.equal((await response.json()).notificationError, undefined)
-    assert.ok(emails.some((email) => email.html.includes(`/digital/${placed.orderId}/`)))
+    assert.ok(emails.some((email) => email.html.includes(`/account/library/${B.handle}`)))
     assert.equal((await one(`SELECT status FROM order_notification WHERE order_id = ?1 AND event = 'digital_delivery'`, placed.orderId)).status, "sent")
   } finally {
     globalThis.fetch = savedFetch
@@ -1817,6 +1818,79 @@ await test("Paystack payments in the wrong amount or currency, unpaid or unknown
   assert.equal(result.reason, "amount_mismatch")
 })
 
+await test("a GBP cart moved to KES for a card payment is re-priced and paid in KES", async () => {
+  await db.prepare(`INSERT OR REPLACE INTO fx_rate (currency_code, rate, fetched_at) VALUES ('gbp', 0.8, '2026-01-01T00:00:00Z')`).run()
+  const cartId = await cartWith([[A.variant_id, 1]], { currency: "gbp" })
+  await lib.repriceCart(db, cartId, "kes")
+  const cart = await lib.getCart(db, cartId)
+  assert.equal(cart.currency, "kes")
+  const reference = lib.paystack.paystackReference(lib.newId("card"))
+  await lib.beginPaystackPayment(db, { cartId, reference, amountMinor: cart.totals.totalMinor, currency: "kes" })
+  const result = await lib.confirmPaystackTransaction(db, tx(reference, cart.totals.totalMinor, "kes"))
+  assert.equal(result.ok, true, JSON.stringify(result))
+  const order = await one(`SELECT total_minor, currency_code FROM "order" WHERE id = ?1`, result.orderId)
+  assert.deepEqual({ ...order }, { total_minor: cart.totals.totalMinor, currency_code: "kes" })
+})
+
+await test("paid Lulu-shipped orders wait for printing until a print job is sent", async () => {
+  const cartId = await cartWith([[A.variant_id, 1]], { currency: "kes", shippingOptionId: "lulu-mail" })
+  const cart = await lib.getCart(db, cartId)
+  const reference = lib.paystack.paystackReference(lib.newId("card"))
+  await lib.beginPaystackPayment(db, { cartId, reference, amountMinor: cart.totals.totalMinor, currency: "kes" })
+  const { orderId } = await lib.confirmPaystackTransaction(db, tx(reference, cart.totals.totalMinor, "kes"))
+  const waiting = async () => (await lib.listOrdersAwaitingLulu(db)).some((order) => order.id === orderId)
+  assert.equal(await waiting(), true)
+  const suggestion = await lib.suggestLuluPrintJob(db, orderId)
+  assert.equal(suggestion.shippingLevel, "MAIL")
+  assert.equal(suggestion.lineItems.length, 1)
+  await lib.insertLuluPrintJob(db, lib.newId("lulu"), orderId, 990001, "MAIL")
+  assert.equal(await waiting(), false)
+  await lib.updateLuluPrintJobStatus(db, 990001, "REJECTED")
+  assert.equal(await waiting(), true)
+})
+
+await test("a linked publication supplies Lulu's quote lines and the print files, one product each", async () => {
+  const productOf = async (variant) => (await one(`SELECT product_id FROM variant WHERE id = ?1`, variant)).product_id
+  const [productA, productB] = [await productOf(A.variant_id), await productOf(B.variant_id)]
+  await db.prepare(`DELETE FROM publication WHERE product_id IN (?1, ?2)`).bind(productA, productB).run()
+  const cartId = await cartWith([[A.variant_id, 2]])
+  assert.equal(await lib.luluCartLines(db, cartId), null)
+
+  const id = await lib.savePublication(db, null, {
+    title: "Print edition", productId: productA, coverUrl: "https://media.example/print/c.pdf",
+    interiorUrl: "https://media.example/print/i.pdf", podPackageId: "0583X0827.BW.STD.SS.060UC444.MXX", pageCount: 44,
+  })
+  assert.deepEqual(await lib.luluCartLines(db, cartId), [{ pod_package_id: "0583X0827.BW.STD.SS.060UC444.MXX", page_count: 44, quantity: 2 }])
+  await assert.rejects(
+    lib.savePublication(db, null, { title: "Twin", productId: productA, coverUrl: null, interiorUrl: null, podPackageId: null, pageCount: null }),
+    /already linked/
+  )
+
+  // A cart with a second book that has no publication cannot be quoted as one parcel.
+  await lib.addLine(db, cartId, B.variant_id, 1, "usd")
+  assert.equal(await lib.luluCartLines(db, cartId), null)
+  assert.equal(await lib.deletePublication(db, id), true)
+})
+
+await test("a shipping rate set in KES is converted from KES for a USD cart", async () => {
+  await db.prepare(`INSERT OR REPLACE INTO fx_rate (currency_code, rate, fetched_at) VALUES ('kes', 130, '2026-01-01T00:00:00Z')`).run()
+  const express = (await lib.listShippingOptions(db, { countryCode: "ke", currency: "usd", subtotalMinor: 0, countyCode: "nairobi" }))
+    .find((option) => option.id === "express-kenya")
+  assert.equal(express.amountMinor, Math.ceil(50000 / 130))
+})
+
+await test("outside East Africa only Maktabah Ruhayn titles can be sent", async () => {
+  await db.prepare(`UPDATE book SET publisher = 'Darussalam' WHERE product_id = (SELECT product_id FROM variant WHERE id = ?1)`).bind(A.variant_id).run()
+  await db.prepare(`UPDATE book SET publisher = ' maktabah ruhayn ' WHERE product_id = (SELECT product_id FROM variant WHERE id = ?1)`).bind(B.variant_id).run()
+  assert.equal(await lib.variantShipsTo(db, A.variant_id, "ke"), true)
+  assert.equal(await lib.variantShipsTo(db, A.variant_id, "gb"), false)
+  assert.equal(await lib.variantShipsTo(db, B.variant_id, "gb"), true)
+  const cartId = await cartWith([[A.variant_id, 1], [B.variant_id, 1]])
+  const blocked = await lib.cartTitlesNotShippingTo(db, cartId, "gb")
+  assert.equal(blocked.length, 1)
+  assert.deepEqual(await lib.cartTitlesNotShippingTo(db, cartId, "ug"), [])
+})
+
 await test("a card payment cannot start while an M-Pesa prompt is in flight for the cart", async () => {
   const cartId = await cartWith([[A.variant_id, 1]], { currency: "kes" })
   const attempt = await lib.beginMpesaCheckout(db, cartId, "254712345678")
@@ -2061,6 +2135,15 @@ await test("every Ta'aruf card has a unique, stable id and complete text", async
   assert.equal(decks.him.length, 84)
   assert.equal(decks.her.length, 83)
   assert.equal(decks.him[0].s, "Ask yourself first")
+  // Only the woman has a wali: nothing may suggest the man has one.
+  for (const c of all) {
+    for (const field of ["q", "w", "t"]) {
+      assert.ok(!/\bwali to wali\b|\bwalis\b|\bhis wali\b/i.test(c[field]), `#${c.id}: ${c[field]}`)
+    }
+  }
+  for (const c of decks.him) {
+    for (const field of ["q", "w", "t"]) assert.ok(!/\b(your|the) wali\b/i.test(c[field]), `him #${c.id}: ${c[field]}`)
+  }
 })
 
 await test("the Ta'aruf products state the second edition's card counts", async () => {
@@ -2072,6 +2155,145 @@ await test("the Ta'aruf products state the second edition's card counts", async 
   for (const id of ["prd_taaruf-cards-for-him", "prd_taaruf-cards-for-her", "prd_taaruf-cards-bundle"]) {
     const { subtitle, description_html } = await row(id)
     assert.ok(!/\b(66|68|134)\b/.test(subtitle + description_html), id)
+  }
+})
+
+
+await esbuild.build({
+  entryPoints: [path.join(root, "apps/storefront/src/app/api/library/[handle]/file/route.ts")],
+  bundle: true,
+  format: "esm",
+  platform: "neutral",
+  outfile: path.join(work, "library-file-route.mjs"),
+  plugins: [{
+    name: "library-route-test-bindings",
+    setup(build) {
+      build.onResolve({ filter: /^@\/lib\/library-files$/ }, () => ({ path: path.join(root, "apps/storefront/src/lib/library-files.ts") }))
+      build.onResolve({ filter: /^(?:@\/lib\/(?:db|auth|rate-limit)|@opennextjs\/cloudflare)$/ }, (args) => ({ path: args.path, namespace: "library-test" }))
+      build.onLoad({ filter: /.*/, namespace: "library-test" }, (args) => ({
+        contents: {
+          "@/lib/db": `export async function db() { return globalThis.__libraryTestDb }`,
+          "@/lib/auth": `export async function getCustomer() { return globalThis.__libraryTestCustomer || null }`,
+          "@/lib/rate-limit": `export const LIMITS = { libraryFile: { ip: {}, key: {} } }
+            export async function throttle(action) { globalThis.__libraryThrottled = (globalThis.__libraryThrottled || 0) + 1; return null }`,
+          "@opennextjs/cloudflare": `export async function getCloudflareContext() { return { env: { LIBRARY: globalThis.__libraryTestBucket } } }`,
+        }[args.path],
+        loader: "js",
+      }))
+    },
+  }],
+  logLevel: "warning",
+})
+const libraryFileRoute = await import(path.join(work, "library-file-route.mjs"))
+
+await test("the Digital Products library follows paid orders, like Ta'aruf Cards", async () => {
+  const stamp = Date.now()
+  const email = `library_${stamp}@x.com`
+  const owner = await lib.createCustomer(db, { email, password: "password-library" })
+  const other = await lib.createCustomer(db, { email: `library_other_${stamp}@x.com`, password: "password-other" })
+  await db.prepare(`UPDATE product SET delivery_type = 'digital', digital_file_url = 'library:library/abc-book.pdf' WHERE id = ?1`).bind(B.product_id).run()
+  try {
+    assert.equal(await lib.hasLibrary(db, owner.customerId), false)
+    // A guest order under the owner's email waits for verification.
+    const guestOrder = await paidCardOrder(B.variant_id, { customerId: null, email: email.toUpperCase() })
+    let library = await lib.getLibrary(db, owner.customerId)
+    assert.deepEqual(library.items, [])
+    assert.deepEqual(library.awaiting.map((i) => i.handle), [B.handle])
+    assert.equal(await lib.hasLibrary(db, owner.customerId), true)
+    assert.equal(await lib.getOwnedLibraryItem(db, owner.customerId, B.handle), null)
+
+    const link = await lib.createEmailVerification(db, owner.customerId)
+    assert.equal((await lib.verifyEmailToken(db, link.token)).ok, true)
+    library = await lib.getLibrary(db, owner.customerId)
+    assert.deepEqual(library.items.map((i) => [i.handle, i.format]), [[B.handle, "pdf"]])
+    assert.deepEqual(library.awaiting, [])
+    const item = await lib.getOwnedLibraryItem(db, owner.customerId, B.handle)
+    assert.equal(item.productId, B.product_id)
+    assert.equal((await lib.getOwnedLibraryItem(db, owner.customerId, B.product_id)).handle, B.handle)
+    assert.equal(await lib.getOwnedLibraryItem(db, other.customerId, B.handle), null)
+    assert.equal(await lib.digitalItemsInOrder(db, guestOrder), 1)
+
+    // Reading state keeps only clean values.
+    const saved = await lib.saveReadingState(db, owner.customerId, B.product_id, {
+      location: "12",
+      percent: 140,
+      bookmarks: [{ location: "3", label: "Ch 1" }, { location: "3" }, { nope: 1 }, "x", { location: "x".repeat(400) }],
+    })
+    assert.equal(saved.percent, 100)
+    assert.deepEqual(saved.bookmarks.map((b) => b.location), ["3"])
+    assert.deepEqual((await lib.getReadingState(db, owner.customerId, B.product_id)).location, "12")
+    assert.equal((await lib.getLibrary(db, owner.customerId)).items[0].percent, 100)
+
+    // Cancelling or deleting the order ends access at once.
+    await db.prepare(`UPDATE "order" SET status = 'cancelled' WHERE id = ?1`).bind(guestOrder).run()
+    assert.equal(await lib.getOwnedLibraryItem(db, owner.customerId, B.handle), null)
+    assert.equal(await lib.hasLibrary(db, owner.customerId), false)
+    await db.prepare(`UPDATE "order" SET status = 'pending' WHERE id = ?1`).bind(guestOrder).run()
+    assert.ok(await lib.getOwnedLibraryItem(db, owner.customerId, B.handle))
+    await db.prepare(`DELETE FROM order_item WHERE order_id = ?1`).bind(guestOrder).run()
+    assert.equal(await lib.getOwnedLibraryItem(db, owner.customerId, B.handle), null)
+  } finally {
+    await db.prepare(`UPDATE product SET delivery_type = 'physical', digital_file_url = NULL WHERE id = ?1`).bind(B.product_id).run()
+  }
+})
+
+await test("library files reach only their signed-in owner, through the reader", async () => {
+  const stamp = Date.now()
+  const email = `library_file_${stamp}@x.com`
+  const owner = await lib.createCustomer(db, { email, password: "password-library" })
+  const stranger = await lib.createCustomer(db, { email: `library_stranger_${stamp}@x.com`, password: "password-other" })
+  const bytes = new TextEncoder().encode("%PDF-1.7 0123456789")
+  globalThis.__libraryTestDb = db
+  globalThis.__libraryTestBucket = {
+    async head(key) {
+      return key === "library/abc-book.pdf" ? { size: bytes.length, httpMetadata: { contentType: "application/pdf" } } : null
+    },
+    async get(key, options) {
+      if (key !== "library/abc-book.pdf") return null
+      const r = options?.range
+      const slice = r ? ("suffix" in r ? bytes.slice(bytes.length - r.suffix) : bytes.slice(r.offset, r.offset + (r.length ?? bytes.length))) : bytes
+      return { body: new Response(slice).body, size: bytes.length }
+    },
+  }
+  await db.prepare(`UPDATE product SET delivery_type = 'digital', digital_file_url = 'library:library/abc-book.pdf' WHERE id = ?1`).bind(B.product_id).run()
+  const get = (headers = {}) =>
+    libraryFileRoute.GET(new Request(`https://example.invalid/api/library/${B.handle}/file`, { headers }), { params: Promise.resolve({ handle: B.handle }) })
+  try {
+    const orderId = await paidCardOrder(B.variant_id, { customerId: owner.customerId, email })
+    const fetchHeaders = { "sec-fetch-site": "same-origin", "sec-fetch-dest": "empty" }
+
+    globalThis.__libraryTestCustomer = null
+    assert.equal((await get(fetchHeaders)).status, 401)
+    globalThis.__libraryTestCustomer = { id: stranger.customerId }
+    assert.equal((await get(fetchHeaders)).status, 404)
+
+    globalThis.__libraryTestCustomer = { id: owner.customerId }
+    const ok = await get(fetchHeaders)
+    assert.equal(ok.status, 200)
+    assert.equal(await ok.text(), "%PDF-1.7 0123456789")
+    assert.match(ok.headers.get("cache-control"), /no-store/)
+    assert.equal(ok.headers.get("content-disposition"), "inline")
+    assert.equal(ok.headers.get("cross-origin-resource-policy"), "same-origin")
+
+    const part = await get({ ...fetchHeaders, range: "bytes=2-5" })
+    assert.equal(part.status, 206)
+    assert.equal(part.headers.get("content-range"), `bytes 2-5/${bytes.length}`)
+    assert.equal(await part.text(), "DF-1")
+    assert.equal((await get({ ...fetchHeaders, range: "bytes=999-" })).status, 416)
+
+    // Pasting the address into a tab, framing it, or another site asking: refused.
+    assert.equal((await get({ "sec-fetch-site": "same-origin", "sec-fetch-dest": "document" })).status, 403)
+    assert.equal((await get({ "sec-fetch-site": "same-origin", "sec-fetch-dest": "iframe" })).status, 403)
+    assert.equal((await get({ "sec-fetch-site": "cross-site", "sec-fetch-dest": "empty" })).status, 403)
+
+    // A refunded order closes the file too.
+    await db.prepare(`UPDATE "order" SET payment_status = 'refunded' WHERE id = ?1`).bind(orderId).run()
+    assert.equal((await get(fetchHeaders)).status, 404)
+  } finally {
+    delete globalThis.__libraryTestDb
+    delete globalThis.__libraryTestBucket
+    delete globalThis.__libraryTestCustomer
+    await db.prepare(`UPDATE product SET delivery_type = 'physical', digital_file_url = NULL WHERE id = ?1`).bind(B.product_id).run()
   }
 })
 
