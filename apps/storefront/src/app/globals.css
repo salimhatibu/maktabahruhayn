@@ -7213,3 +7213,79 @@ html.rd-open, html.rd-open body { overflow: hidden; }
 @media print {
   html.rd-open body, .rd { display: none !important; }
 }
+
+/* Reading lists chosen by scholars. */
+.reading-lists-head { max-width: 46rem; }
+.reading-lists-head .eyebrow,
+.reading-list-header .eyebrow {
+  margin: 1.75rem 0 0;
+  font-size: 0.78rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--rose-deep);
+}
+.reading-lists-head .page-title { margin-top: 0.35rem; }
+.reading-list-index {
+  list-style: none;
+  padding: 0;
+  margin: 2rem 0 0;
+  display: grid;
+  gap: 1.25rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+}
+.reading-list-tile {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: center;
+  padding: 1.25rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  text-decoration: none;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+.reading-list-tile:hover { border-color: var(--gold); box-shadow: var(--shadow); }
+.reading-list-tile-text { display: grid; gap: 0.3rem; }
+.reading-list-tile-text strong { font-size: 1.45rem; line-height: 1.15; }
+.reading-list-stack { position: relative; display: block; width: 88px; height: 132px; isolation: isolate; }
+.reading-list-stack > span { position: absolute; inset: 0; display: block; }
+.reading-list-stack > span:nth-child(2) { transform: translateX(10px) rotate(4deg); z-index: -1; }
+.reading-list-stack > span:nth-child(3) { transform: translateX(19px) rotate(8deg); z-index: -2; }
+.reading-list-stack img { width: 100%; height: 100%; object-fit: cover; box-shadow: 0 4px 12px rgba(38, 32, 28, 0.18); }
+.reading-list-header { max-width: 50rem; }
+.reading-list-intro { font-size: 1.1rem; color: var(--text); }
+.curator-note {
+  max-width: 50rem;
+  margin: 1.5rem 0 2.5rem;
+  padding: 1.5rem 1.75rem;
+  background: var(--tint);
+  border-inline-start: 4px solid var(--gold);
+}
+.curator-note blockquote {
+  margin: 0 0 1rem;
+  font-family: var(--font-serif);
+  font-size: 1.35rem;
+  line-height: 1.5;
+  color: var(--ink);
+}
+.curator-name { display: grid; gap: 0.1rem; margin: 0; }
+.curator-name span { color: var(--muted); font-size: 0.92rem; }
+.reading-list-books {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 2.5rem 1.5rem;
+}
+.reading-list-books > li { display: grid; align-content: start; gap: 0.5rem; }
+.reading-list-why {
+  margin: 0;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--line);
+  font-size: 0.92rem;
+  color: var(--text);
+}
+.crumbs { margin-top: 1.5rem; font-size: 0.9rem; }
+.crumbs a { color: var(--link); }

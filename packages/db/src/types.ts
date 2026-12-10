@@ -97,6 +97,8 @@ export type ListBooksOptions = {
   sale?: boolean
   language?: Filter
   publisher?: Filter
+  /** Only these books, by handle. */
+  handle?: Filter
   sort?: "featured" | "price-asc" | "price-desc" | "newest"
   /** Minimum price in major units (inclusive). */
   priceMin?: number
