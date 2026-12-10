@@ -117,6 +117,7 @@ function buildFilters(options: ListBooksOptions, params: unknown[]) {
   add("EXISTS (SELECT 1 FROM product_tag t WHERE t.product_id = p.id AND t.value IN (?))", options.tag)
   add("b.language IN (?)", options.language)
   add("b.publisher IN (?)", options.publisher)
+  add("p.handle IN (?)", options.handle)
   // A query of nothing but quotes and spaces has no terms; FTS5 would reject
   // the empty MATCH, so it is treated as no query.
   const match = options.q ? ftsQuery(options.q) : ""
