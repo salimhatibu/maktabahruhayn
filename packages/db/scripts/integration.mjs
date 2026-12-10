@@ -2297,6 +2297,57 @@ await test("library files reach only their signed-in owner, through the reader",
   }
 })
 
+/* ---------------------------------------------------------- reading lists */
+await test("a reading list shows only published books, in order, with their notes", async () => {
+  const slug = `t-list-${Date.now()}`
+  const id = await lib.saveReadingList(db, {
+    slug,
+    title: "Reading before your nikah",
+    curatorName: "Shaykh Test",
+    curatorNote: "Read these together.",
+    status: "draft",
+    items: [
+      { productId: B.product_id, note: "Start here." },
+      { productId: A.product_id },
+      { productId: A.product_id, note: "duplicate is dropped" },
+    ],
+  })
+  try {
+    // Drafts are not on the shop.
+    assert.equal(await lib.getReadingList(db, slug), null)
+    await lib.saveReadingList(
+      db,
+      { slug, title: "Reading before your nikah", curatorName: "Shaykh Test", status: "published", items: [{ productId: B.product_id, note: "Start here." }, { productId: A.product_id }] },
+      id
+    )
+    const list = await lib.getReadingList(db, slug, "usd")
+    assert.deepEqual(list.books.map((b) => b.handle), [B.handle, A.handle])
+    assert.equal(list.books[0].note, "Start here.")
+    assert.equal(list.curatorName, "Shaykh Test")
+    assert.ok(list.books[0].priceMinor > 0)
+
+    // A book taken off sale drops out of the list without being removed from it.
+    await db.prepare(`UPDATE product SET status = 'draft' WHERE id = ?1`).bind(A.product_id).run()
+    try {
+      assert.deepEqual((await lib.getReadingList(db, slug)).books.map((b) => b.handle), [B.handle])
+      assert.equal((await lib.getReadingListForAdmin(db, id)).items.length, 2)
+      // The by-handle lookup Arruhayn uses never returns a draft.
+      const { books } = await lib.listBooks(db, { handle: [A.handle, B.handle] })
+      assert.deepEqual(books.map((b) => b.handle), [B.handle])
+    } finally {
+      await db.prepare(`UPDATE product SET status = 'published' WHERE id = ?1`).bind(A.product_id).run()
+    }
+
+    // Links are unique and well formed.
+    await assert.rejects(lib.saveReadingList(db, { slug, title: "Copy", items: [] }), /already uses/)
+    await assert.rejects(lib.saveReadingList(db, { slug: "Bad Link!", title: "x", items: [] }), /lowercase/)
+    await assert.rejects(lib.saveReadingList(db, { slug: `${slug}-x`, title: "x", items: [{ productId: "nope" }] }), /could not be found/)
+  } finally {
+    await lib.deleteReadingList(db, id)
+  }
+  assert.equal(await one(`SELECT COUNT(*) AS n FROM reading_list_item WHERE list_id = ?1`, id).then((r) => r.n), 0)
+})
+
 /* ------------------------------------------------------------- throttling */
 await test("the rate limiter counts per key and blocks past the limit", async () => {
   const key = `t_${Date.now()}`

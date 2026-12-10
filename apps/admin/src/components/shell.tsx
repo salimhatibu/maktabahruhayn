@@ -41,6 +41,7 @@ const NAV = [
     { href: "/publishing", label: "Publishing", icon: DocumentText },
     { href: "/digital-products", label: "Digital Products", icon: BookOpen },
     { href: "/categories", label: "Categories", icon: SquaresPlus },
+    { href: "/reading-lists", label: "Reading Lists", icon: BookOpen },
     { href: "/promotions", label: "Promotions", icon: Tag },
     { href: "/reviews", label: "Reviews", icon: Star },
     { href: "/stock-alerts", label: "Stock Alerts", icon: BellAlert },
