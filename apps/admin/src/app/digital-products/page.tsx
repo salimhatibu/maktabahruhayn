@@ -8,7 +8,10 @@ import { PageHeader, Section } from "@/components/kit"
 import { api, useApi } from "@/lib/api"
 
 type DigitalProduct = {
+  /** The format (variant). */
   id: string
+  productId: string
+  formatName: string
   title: string
   handle: string
   status: string
@@ -124,10 +127,11 @@ export default function DigitalProductsPage() {
       <Section title="How it works" description="Three steps, then the shop does the rest.">
         <ol className="text-ui-fg-subtle flex list-decimal flex-col gap-1.5 pl-5 text-sm">
           <li>
-            <strong className="text-ui-fg-base">New digital product</strong>: give it a title, cover, description and
-            price, and upload the PDF, EPUB or audio file under Delivery.
+            <strong className="text-ui-fg-base">New digital product</strong> for a digital-only title, or open an
+            existing book and, under <strong className="text-ui-fg-base">Delivery</strong>, add an eBook edition beside
+            its printed formats. Upload the PDF, EPUB or audio file there.
           </li>
-          <li>Publish it. Buyers pay as usual; there is no shipping.</li>
+          <li>Publish it. Buyers choose a format and pay as usual; digital-only orders skip shipping.</li>
           <li>
             Once paid, it appears in the buyer&rsquo;s <strong className="text-ui-fg-base">Digital Products</strong>{" "}
             library in their account. They read it in the built-in reader, watermarked with their name and email. It
@@ -174,11 +178,13 @@ export default function DigitalProductsPage() {
                         <div className="bg-ui-bg-component h-12 w-9 rounded" />
                       )}
                       <div className="min-w-0">
-                        <Link href={`/products/${p.id}`} className="txt-compact-small-plus hover:underline">
+                        <Link href={`/products/${p.productId}#delivery`} className="txt-compact-small-plus hover:underline">
                           {p.title}
                         </Link>
-                        <Text size="xsmall" className="text-ui-fg-subtle capitalize">
-                          {p.status}
+                        <Text size="xsmall" className="text-ui-fg-subtle">
+                          {p.formatName}
+                          {" · "}
+                          <span className="capitalize">{p.status}</span>
                         </Text>
                       </div>
                     </div>

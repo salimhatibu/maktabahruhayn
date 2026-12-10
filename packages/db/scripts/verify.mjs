@@ -57,8 +57,10 @@ function probe(moduleName, script) {
     .replace('import { newId } from "./writes"', "const newId = (p: string) => p")
     .replace('import { isHtml, sanitizeHtml } from "@maktabah/shared"', "")
     .replace(
-      'import { BASE_CURRENCY, convertToBase, getFxRates, newId, toMinor, type D1, type D1Statement } from "@maktabah/db"',
+      'import { BASE_CURRENCY, asDeliveryType, convertToBase, getFxRates, newId, toMinor, type D1, type D1Statement, type DeliveryType } from "@maktabah/db"',
       [
+        'type DeliveryType = "physical" | "digital"',
+        "const asDeliveryType = (v: unknown): DeliveryType => (v === 'digital' ? 'digital' : 'physical')",
         'const newId = (p: string) => p + "_x"',
         "const toMinor = (major: number) => Math.round(major * 100)",
         'const BASE_CURRENCY = "usd"',

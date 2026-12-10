@@ -8,7 +8,7 @@ import { BookShelf } from "@/components/book-shelf"
 import { FormatSelect } from "@/components/format-select"
 import { Gallery } from "@/components/gallery"
 import { Countdown } from "@/components/countdown"
-import { ClockIcon, GiftIcon, PhoneIcon, TruckIcon } from "@/components/icons"
+import { BookOpenIcon, ClockIcon, GiftIcon, PhoneIcon, TruckIcon } from "@/components/icons"
 import { ReadMore } from "@/components/read-more"
 import { RecentlyViewed, RecordView } from "@/components/recently-viewed"
 import { PromoStrip } from "@/components/site-header"
@@ -288,6 +288,15 @@ export default async function BookPage({ params, searchParams }: Props) {
                     </strong>
                     <br />
                     We ship as soon as stock arrives.
+                  </span>
+                </p>
+              ) : selected?.delivery === "digital" ? (
+                <p>
+                  <BookOpenIcon size={22} />
+                  <span>
+                    <strong className="stock-text stock-in_stock">Digital copy: read it as soon as you&rsquo;ve paid</strong>
+                    <br />
+                    It opens in your Digital Products library. Nothing is shipped.
                   </span>
                 </p>
               ) : (

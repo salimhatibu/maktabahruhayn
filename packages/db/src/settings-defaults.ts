@@ -112,6 +112,18 @@ export type CatalogSettings = {
   descriptionTemplates: DescriptionTemplate[];
 };
 
+/**
+ * Maintenance mode. While enabled the shop answers every page with "Under
+ * Maintenance", except for browsers holding a preview pass: anyone who opens
+ * a link carrying `?preview=<token>`. Changing the token revokes every pass
+ * and link given out before. Never exposed to the storefront's pages.
+ */
+export type MaintenanceSettings = {
+  enabled: boolean;
+  token: string;
+  message: string;
+};
+
 export type SettingsMap = {
   catalog: CatalogSettings;
   business: BusinessSettings;
@@ -122,6 +134,7 @@ export type SettingsMap = {
   email: EmailSettings;
   reporting: ReportingSettings;
   affiliate: AffiliateSettings;
+  maintenance: MaintenanceSettings;
 };
 
 export type SettingsKey = keyof SettingsMap;
@@ -141,6 +154,11 @@ const sub = (handle: string, label: string): NavLink => ({
 });
 
 export const DEFAULT_SETTINGS: SettingsMap = {
+  maintenance: {
+    enabled: false,
+    token: "",
+    message: "We're making a few improvements to the shop and will be back shortly.",
+  },
   catalog: {
     units: ["item", "set", "pack", "volume", "piece"],
     optionPresets: [

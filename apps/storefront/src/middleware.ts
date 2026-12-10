@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server"
 import type { NextRequest } from "next/server"
 import { AFFILIATE_COOKIE, LOCALE_COOKIE, REGION_COOKIE } from "./lib/config"
+import { db } from "./lib/db"
+import { PREVIEW_COOKIE, PREVIEW_HEADER, PREVIEW_MAX_AGE, PREVIEW_PARAM, gate, maintenancePage, readMaintenance } from "./lib/maintenance"
 import { manualRegion, parseRegionCookie, regionFromCountry } from "./lib/region"
 
 const SUPPORTED_LOCALES = ["en", "ar", "fr"]
@@ -53,7 +55,48 @@ type CookieWrite = { name: string; value: string; httpOnly?: boolean; maxAge: nu
  * request as well as the response so the page being rendered already uses
  * them - a first visit is priced in the visitor's currency, not USD.
  */
-export function middleware(request: NextRequest) {
+export async function middleware(request: NextRequest) {
+  const production = process.env.NODE_ENV === "production"
+
+  // Maintenance mode comes first: without a preview pass, nothing else runs.
+  const maintenance = await readMaintenance(db)
+  const preview = request.nextUrl.searchParams.get(PREVIEW_PARAM)
+  const access = gate(maintenance, request.nextUrl.pathname, preview, request.cookies.get(PREVIEW_COOKIE)?.value)
+  if (access.kind === "grant" || access.kind === "revoke") {
+    // Same page, minus the token, so it never lingers in the address bar or history.
+    const clean = request.nextUrl.clone()
+    clean.searchParams.delete(PREVIEW_PARAM)
+    const response = NextResponse.redirect(clean, 303)
+    response.headers.set("Cache-Control", "no-store")
+    response.headers.set("Referrer-Policy", "no-referrer")
+    if (access.kind === "grant") {
+      response.cookies.set(PREVIEW_COOKIE, maintenance.token, {
+        path: "/",
+        sameSite: "lax",
+        secure: production,
+        httpOnly: true,
+        maxAge: PREVIEW_MAX_AGE,
+      })
+    } else {
+      response.cookies.delete(PREVIEW_COOKIE)
+    }
+    return response
+  }
+  if (access.kind === "closed") {
+    const closed = request.method === "GET" || request.method === "HEAD"
+    return new NextResponse(closed ? maintenancePage(maintenance) : "Under maintenance", {
+      status: 503,
+      headers: {
+        "Content-Type": closed ? "text/html; charset=utf-8" : "text/plain; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Retry-After": "3600",
+        "X-Robots-Tag": "noindex",
+        "Content-Security-Policy":
+          "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      },
+    })
+  }
+
   const writes: CookieWrite[] = []
 
   if (!request.cookies.get(LOCALE_COOKIE)?.value) {
@@ -95,8 +138,10 @@ export function middleware(request: NextRequest) {
     request.cookies.set(write.name, write.value)
   }
   const requestHeaders = new Headers(request.headers)
+  // Tells the layout to show the preview banner; never taken from the visitor.
+  requestHeaders.delete(PREVIEW_HEADER)
+  if (maintenance.enabled) requestHeaders.set(PREVIEW_HEADER, "1")
 
-  const production = process.env.NODE_ENV === "production"
   let csp: string | null = null
   if (production) {
     const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))))

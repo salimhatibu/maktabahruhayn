@@ -1,4 +1,14 @@
-export type ReaderTheme = "light" | "sepia" | "dark"
+export type ReaderTheme = "light" | "sepia" | "dark" | "book"
+
+/** The "book" theme's surround: the cloth cover the pages sit on. */
+export type BookCover = "brown" | "white"
+
+/**
+ * The "book" theme's paper and ink: warm, low in blue light, like an uncoated printed page.
+ * Pages are shown in these two tones only, as if printed in black on cream stock.
+ */
+export const BOOK_PAPER = "#f1e8d4"
+export const BOOK_INK = "#2a241d"
 
 export type ReaderSettings = {
   theme: ReaderTheme
@@ -10,6 +20,9 @@ export type ReaderSettings = {
   fit: "page" | "width"
   /** Two pages side by side on wide screens. */
   spread: boolean
+  cover: BookCover
+  /** Page turns: a printed page flipping over, or an instant change. */
+  pageTurn: "flip" | "none"
 }
 
 export const DEFAULT_SETTINGS: ReaderSettings = {
@@ -19,7 +32,13 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
   lineHeight: 1.6,
   fit: "page",
   spread: true,
+  cover: "brown",
+  pageTurn: "flip",
 }
+
+/** PDF zoom, relative to the chosen page fit. */
+export const ZOOM_MIN = 0.5
+export const ZOOM_MAX = 4
 
 export type TocEntry = { label: string; location: string; depth: number }
 
@@ -47,4 +66,8 @@ export type EngineProps = {
   onError(message: string): void
   /** A tap in the middle of the page: show or hide the reader's bars. */
   onToggleChrome(): void
+  /** PDF zoom (1 = the page fit). EPUBs zoom by text size instead. */
+  zoom: number
+  /** A pinch: zoom by this factor (PDF), or change text size by it (EPUB). */
+  onZoom(factor: number): void
 }

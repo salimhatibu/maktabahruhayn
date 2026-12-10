@@ -76,7 +76,9 @@ export async function listLinkableProducts(db: D1): Promise<{ id: string; title:
   const { results } = await db
     .prepare(
       `SELECT p.id, p.title, b.publisher FROM product p LEFT JOIN book b ON b.product_id = p.id
-        WHERE p.deleted_at IS NULL AND p.delivery_type != 'digital' ORDER BY p.title`
+        WHERE p.deleted_at IS NULL
+          AND EXISTS (SELECT 1 FROM variant v WHERE v.product_id = p.id AND v.delivery_type != 'digital')
+        ORDER BY p.title`
     )
     .all<{ id: string; title: string; publisher: string | null }>()
   return results

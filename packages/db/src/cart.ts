@@ -1,4 +1,5 @@
 import type { D1, D1Statement } from "./client"
+import type { DeliveryType } from "./library"
 import { BASE_CURRENCY, convert, convertBetween, convertToBase } from "./money"
 import { getFxRates } from "./catalogue"
 import { newId } from "./writes"
@@ -10,7 +11,8 @@ export type CartLineRow = {
   productId: string
   productHandle: string
   productTitle: string
-  deliveryType: "physical" | "digital"
+  /** physical ships; digital is read in the library. */
+  deliveryType: DeliveryType
   productSubtitle: string | null
   variantTitle: string
   thumbnail: string | null
@@ -191,7 +193,7 @@ export async function getCart(db: D1, cartId: string): Promise<CartRow | null> {
       `SELECT ci.id, ci.variant_id, ci.quantity, ci.unit_price_minor, ci.price_was_minor, ci.title, ci.subtitle, ci.thumbnail,
               v.title AS variant_title, v.manage_inventory, v.allow_backorder,
               v.length_cm, v.width_cm, v.height_cm, v.weight_g,
-              p.id AS product_id, p.handle AS product_handle, p.delivery_type,
+              p.id AS product_id, p.handle AS product_handle, v.delivery_type,
               (SELECT COALESCE(SUM(stocked_quantity - reserved_quantity), 0)
                  FROM inventory_level WHERE variant_id = v.id) AS available
          FROM cart_item ci
@@ -287,7 +289,7 @@ export async function variantShipsTo(db: D1, variantId: string, country: string)
   if (isEastAfrica(country)) return true
   const row = await db
     .prepare(
-      `SELECT p.delivery_type, b.publisher
+      `SELECT v.delivery_type, b.publisher
          FROM variant v JOIN product p ON p.id = v.product_id
          LEFT JOIN book b ON b.product_id = p.id
         WHERE v.id = ?1`
@@ -302,7 +304,7 @@ export async function cartTitlesNotShippingTo(db: D1, cartId: string, country: s
   if (isEastAfrica(country)) return []
   const { results } = await db
     .prepare(
-      `SELECT ci.title, p.delivery_type, b.publisher
+      `SELECT ci.title, v.delivery_type, b.publisher
          FROM cart_item ci
          JOIN variant v ON v.id = ci.variant_id
          JOIN product p ON p.id = v.product_id

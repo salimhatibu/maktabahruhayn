@@ -1,5 +1,6 @@
 import { DIGITAL_DELIVERY_ID, getCart, type CartRow } from "./cart"
 import type { D1, D1Statement } from "./client"
+import { asDeliveryType, type DeliveryType } from "./library"
 import { INTERNATIONAL_SHIPPING } from "./lulu"
 import { newId } from "./writes"
 
@@ -204,8 +205,8 @@ export async function placeOrder(db: D1, input: PlaceOrderInput): Promise<PlaceO
       db
         .prepare(
           `INSERT INTO order_item (id, order_id, variant_id, product_title, variant_title, thumbnail,
-              quantity, unit_price_minor, total_minor)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`
+              quantity, unit_price_minor, total_minor, product_id, delivery_type)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`
         )
         .bind(
           newId("oi"),
@@ -216,7 +217,9 @@ export async function placeOrder(db: D1, input: PlaceOrderInput): Promise<PlaceO
           line.thumbnail,
           line.quantity,
           line.unitPriceMinor,
-          line.subtotalMinor
+          line.subtotalMinor,
+          line.productId,
+          line.deliveryType
         )
     ),
     // A card or M-Pesa payment already has its pending row (same provider and
@@ -434,7 +437,7 @@ export type OrderSummary = {
   shippingAddress: Record<string, string | null> | null
   shippingMethod: { name: string } | null
   shipments: { trackingNumber: string | null; trackingUrl: string | null; status: string | null; createdAt: string }[]
-  items: { title: string; variantTitle: string; quantity: number; unitPriceMinor: number; thumbnail: string | null }[]
+  items: { title: string; variantTitle: string; quantity: number; unitPriceMinor: number; thumbnail: string | null; deliveryType: DeliveryType }[]
 }
 
 const parseJson = <T>(value: unknown): T | null => {
@@ -454,8 +457,10 @@ export async function getOrder(db: D1, orderId: string): Promise<OrderSummary | 
   const [{ results }, { results: shipments }] = await Promise.all([
     db
       .prepare(
-        `SELECT product_title, variant_title, quantity, unit_price_minor, thumbnail
-           FROM order_item WHERE order_id = ?1 ORDER BY rowid`
+        `SELECT oi.product_title, oi.variant_title, oi.quantity, oi.unit_price_minor, oi.thumbnail,
+                COALESCE(oi.delivery_type, v.delivery_type, 'physical') AS delivery_type
+           FROM order_item oi LEFT JOIN variant v ON v.id = oi.variant_id
+          WHERE oi.order_id = ?1 ORDER BY oi.rowid`
       )
       .bind(orderId)
       .all<Record<string, any>>(),
@@ -495,6 +500,7 @@ export async function getOrder(db: D1, orderId: string): Promise<OrderSummary | 
       quantity: item.quantity,
       unitPriceMinor: item.unit_price_minor,
       thumbnail: item.thumbnail,
+      deliveryType: asDeliveryType(item.delivery_type),
     })),
   }
 }

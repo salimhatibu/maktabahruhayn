@@ -1,4 +1,4 @@
-import { BASE_CURRENCY, convertToBase, getFxRates, newId, toMinor, type D1, type D1Statement } from "@maktabah/db"
+import { BASE_CURRENCY, asDeliveryType, convertToBase, getFxRates, newId, toMinor, type D1, type D1Statement, type DeliveryType } from "@maktabah/db"
 import { isHtml, sanitizeHtml } from "@maktabah/shared"
 
 /**
@@ -21,6 +21,10 @@ export type VariantInput = {
   cost?: number | null
   low_stock_threshold?: number | null
   stock: { location_id: string; quantity: number }[]
+  /** How this format reaches the buyer: shipped, read in the library, or both. */
+  delivery_type?: DeliveryType
+  /** The file for a digital (or both) format. */
+  digital_file_url?: string | null
 }
 
 export type CatalogProductInput = {
@@ -36,7 +40,8 @@ export type CatalogProductInput = {
   unit: string
   product_type: "standard" | "bundle"
   bundle_items?: { product_id: string; quantity: number }[]
-  delivery_type: "physical" | "digital"
+  /** Older callers set delivery on the product; each format's own setting wins. */
+  delivery_type?: "physical" | "digital"
   digital_file_url?: string | null
   track_inventory: boolean
   allow_backorder?: boolean
@@ -115,6 +120,19 @@ export async function saveCatalogProduct(db: D1, input: CatalogProductInput): Pr
   // Needed to write each price into the base currency as well as KES.
   const rates = await getFxRates(db)
 
+  // Each format's delivery, falling back to the product-wide setting older callers send.
+  const formats = input.variants.map((variant) => {
+    const delivery = variant.delivery_type ? asDeliveryType(variant.delivery_type) : asDeliveryType(input.delivery_type)
+    const file =
+      delivery === "physical"
+        ? null
+        : (variant.digital_file_url ?? (variant.delivery_type ? null : input.digital_file_url))?.trim() || null
+    return { delivery, file }
+  })
+  // The product keeps a summary: digital only when nothing ships.
+  const productDelivery = formats.every((f) => f.delivery === "digital") ? "digital" : "physical"
+  const productFile = formats.find((f) => f.file)?.file ?? null
+
   const size = PRESETS[input.shipping_size]
   const dimensions = input.shipping_size === "custom" ? input.custom_dimensions : size
   const statements: D1Statement[] = []
@@ -151,7 +169,7 @@ export async function saveCatalogProduct(db: D1, input: CatalogProductInput): Pr
         input.thumbnail || input.images[0] || null,
         input.unit || "item",
         input.product_type === "bundle" ? "bundle" : "standard",
-        input.delivery_type === "digital" ? "digital" : "physical",
+        productDelivery,
         input.primary_category_id || input.category_ids[0] || null,
         input.option_title || "Format",
         input.option_display === "dropdown" ? "dropdown" : "buttons",
@@ -169,7 +187,7 @@ export async function saveCatalogProduct(db: D1, input: CatalogProductInput): Pr
   statements.push(
     db
       .prepare(`UPDATE product SET digital_file_url = ?2 WHERE id = ?1`)
-      .bind(id, input.digital_file_url || null)
+      .bind(id, productFile)
   )
 
   // Images, categories, tags and bundle items are owned wholesale by the form.
@@ -246,15 +264,16 @@ export async function saveCatalogProduct(db: D1, input: CatalogProductInput): Pr
         .prepare(
           `INSERT INTO variant (id, product_id, title, option_value, system_sku, custom_sku,
               manage_inventory, allow_backorder, low_stock_threshold, cost_minor,
-              length_cm, width_cm, height_cm, weight_g, rank, image)
-           VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+              length_cm, width_cm, height_cm, weight_g, rank, image, delivery_type, digital_file_url)
+           VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
            ON CONFLICT (id) DO UPDATE SET
              title = excluded.title, option_value = excluded.option_value, custom_sku = excluded.custom_sku,
              manage_inventory = excluded.manage_inventory, allow_backorder = excluded.allow_backorder,
              low_stock_threshold = excluded.low_stock_threshold, cost_minor = excluded.cost_minor,
              length_cm = excluded.length_cm, width_cm = excluded.width_cm,
              height_cm = excluded.height_cm, weight_g = excluded.weight_g, rank = excluded.rank,
-             image = excluded.image`
+             image = excluded.image, delivery_type = excluded.delivery_type,
+             digital_file_url = excluded.digital_file_url`
         )
         .bind(
           variantId,
@@ -262,7 +281,8 @@ export async function saveCatalogProduct(db: D1, input: CatalogProductInput): Pr
           variant.option_value || "Standard",
           systemSku(variantId),
           variant.custom_sku || null,
-          input.track_inventory ? 1 : 0,
+          // A digital format has no stock to count.
+          input.track_inventory && formats[index].delivery !== "digital" ? 1 : 0,
           input.allow_backorder ? 1 : 0,
           variant.low_stock_threshold ?? null,
           variant.cost ? toMinor(Number(variant.cost)) : null,
@@ -271,7 +291,9 @@ export async function saveCatalogProduct(db: D1, input: CatalogProductInput): Pr
           dimensions?.height ?? null,
           dimensions?.weight ?? null,
           index,
-          variant.image?.trim() || null
+          variant.image?.trim() || null,
+          formats[index].delivery,
+          formats[index].file
         ),
       // The editor sets KES, so a KES shopper is charged exactly the figure
       // that was typed. The storefront converts outwards from the base row

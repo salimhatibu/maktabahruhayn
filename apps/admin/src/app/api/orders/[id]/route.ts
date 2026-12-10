@@ -17,8 +17,8 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ id
   }
 
   const [items, payments, shipments, notifications] = await database.batch<Record<string, string | number | null>>([
-    database.prepare(`SELECT oi.*, p.delivery_type FROM order_item oi
-      LEFT JOIN variant v ON v.id = oi.variant_id LEFT JOIN product p ON p.id = v.product_id
+    database.prepare(`SELECT oi.*, COALESCE(oi.delivery_type, v.delivery_type) AS delivery_type FROM order_item oi
+      LEFT JOIN variant v ON v.id = oi.variant_id
       WHERE oi.order_id = ?1`).bind(id),
     database.prepare(`SELECT * FROM payment WHERE order_id = ?1 ORDER BY created_at DESC`).bind(id),
     database.prepare(`SELECT * FROM shipment WHERE order_id = ?1 ORDER BY created_at DESC`).bind(id),

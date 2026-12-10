@@ -6,8 +6,8 @@ import { db } from "@/lib/db"
 type Bucket = { delete(key: string): Promise<void>; head(key: string): Promise<unknown | null> }
 
 /**
- * PUT /api/digital-products/:id { fileUrl } - attaches an uploaded file to a
- * digital product. Only a file this admin uploaded is accepted: a private
+ * PUT /api/digital-products/:variantId { fileUrl } - attaches an uploaded file
+ * to a digital format. Only a file this admin uploaded is accepted: a private
  * `library:` key, or a key under the public bucket's digital/ folder.
  */
 export async function PUT(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -26,19 +26,30 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 
   const database = await db()
   const product = await database
-    .prepare(`SELECT handle, digital_file_url FROM product WHERE id = ?1 AND delivery_type = 'digital' AND deleted_at IS NULL`)
+    .prepare(
+      `SELECT p.id AS product_id, p.handle, v.digital_file_url FROM variant v JOIN product p ON p.id = v.product_id
+        WHERE v.id = ?1 AND v.delivery_type = 'digital' AND p.deleted_at IS NULL`
+    )
     .bind(id)
-    .first<{ handle: string; digital_file_url: string | null }>()
+    .first<{ product_id: string; handle: string; digital_file_url: string | null }>()
   if (!product) return NextResponse.json({ message: "Digital product not found." }, { status: 404 })
   if (isCardHandle(product.handle)) return NextResponse.json({ message: "Ta'aruf Cards are built in and take no file." }, { status: 400 })
 
-  await database
-    .prepare(`UPDATE product SET digital_file_url = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1`)
-    .bind(id, fileUrl)
-    .run()
+  await database.batch([
+    database.prepare(`UPDATE variant SET digital_file_url = ?2 WHERE id = ?1`).bind(id, fileUrl),
+    database
+      .prepare(`UPDATE product SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1`)
+      .bind(product.product_id),
+  ])
 
-  // The replaced private file is no longer reachable by anyone; remove it.
+  // The replaced private file is removed once no other format still uses it.
   const oldKey = privateFileKey(product.digital_file_url)
-  if (oldKey && oldKey !== privateKey && LIBRARY) await LIBRARY.delete(oldKey).catch(() => undefined)
+  if (oldKey && oldKey !== privateKey && LIBRARY) {
+    const shared = await database
+      .prepare(`SELECT COUNT(*) AS n FROM variant WHERE digital_file_url = ?1`)
+      .bind(product.digital_file_url)
+      .first<{ n: number }>()
+    if (!Number(shared?.n)) await LIBRARY.delete(oldKey).catch(() => undefined)
+  }
   return NextResponse.json({ ok: true })
 }

@@ -679,6 +679,28 @@ input[type="radio"] {
   text-align: center;
 }
 
+/* Shown only to preview-pass holders while the shop is in maintenance mode. */
+.preview-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem 1rem;
+  padding: 0.45rem 1rem;
+  background: #fbe9c6;
+  color: #5b4413;
+  border-bottom: 1px solid #e8cf98;
+  font-size: 0.85rem;
+  text-align: center;
+}
+
+.preview-bar a {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .promo-bar {
   background: var(--promo);
   color: #f6efe3;
@@ -6798,6 +6820,26 @@ html.rd-open, html.rd-open body { overflow: hidden; }
 .rd.rd-is-epub { background: var(--rd-paper); }
 .rd-sepia { --rd-bg: #e6dcc6; --rd-paper: #f4ecd8; --rd-ink: #3b2f22; --rd-muted: #7b6a55; --rd-line: rgba(59, 47, 34, 0.12); --rd-bar: rgba(244, 236, 216, 0.95); --rd-accent: #7a4a2a; }
 .rd-dark { --rd-bg: #0b0b0b; --rd-paper: #141414; --rd-ink: #e2ddd5; --rd-muted: #9a938a; --rd-line: rgba(255, 255, 255, 0.1); --rd-bar: rgba(20, 20, 20, 0.94); --rd-accent: #d9b77e; color-scheme: dark; }
+/* Book: black ink on cream, low-blue paper, laid on a quiet cloth cover */
+.rd-book { --rd-paper: #f1e8d4; --rd-ink: #2a241d; --rd-muted: #6e6253; --rd-line: rgba(42, 36, 29, 0.13); --rd-bar: rgba(241, 232, 212, 0.96); --rd-accent: #4a3e31; --rd-edge-1: #e4d9c2; --rd-edge-2: #d6c9ae; }
+.rd-book.rd-cover-brown {
+  --rd-bg: #6b5745;
+  background-color: #6b5745;
+  background-image:
+    radial-gradient(ellipse at 50% 42%, rgba(255, 240, 220, 0.07), rgba(20, 12, 4, 0.22) 100%),
+    repeating-linear-gradient(0deg, rgba(255, 235, 210, 0.028) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(90deg, rgba(20, 12, 4, 0.05) 0 1px, transparent 1px 3px);
+}
+.rd-book.rd-cover-white {
+  --rd-bg: #e6dfd1;
+  background-color: #e6dfd1;
+  background-image:
+    radial-gradient(ellipse at 50% 42%, rgba(255, 252, 244, 0.5), rgba(120, 100, 70, 0.12) 100%),
+    repeating-linear-gradient(0deg, rgba(120, 100, 70, 0.05) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(90deg, rgba(120, 100, 70, 0.04) 0 1px, transparent 1px 3px);
+}
+.rd-book.rd-is-epub { background-color: var(--rd-bg); }
+.rd-print-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
 
 .rd-icon { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 
@@ -6858,16 +6900,140 @@ html.rd-open, html.rd-open body { overflow: hidden; }
 .rd-stage { position: absolute; top: var(--rd-top); bottom: var(--rd-bottom); left: 0; right: 0; overflow: hidden; }
 
 /* PDF */
-.rd-pdf { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; touch-action: pan-y pinch-zoom; }
+.rd-pdf { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; touch-action: pan-x pan-y; }
+.rd-pdf-zoomed { overflow: auto; align-items: flex-start; justify-content: flex-start; overscroll-behavior: contain; }
+.rd-pdf-zoomed .rd-pdf-pages { margin: auto; }
+.rd-pdf-pages { transform-origin: 50% 50%; }
 .rd-pdf-scroll { overflow: auto; align-items: flex-start; }
 .rd-pdf-pages { display: flex; gap: 4px; padding: clamp(12px, 2.5vw, 32px); }
 .rd-pdf-page { display: block; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 8px 28px rgba(0, 0, 0, 0.14); }
 .rd-sepia .rd-pdf-page { filter: sepia(0.32) saturate(0.92) brightness(0.98); }
 .rd-dark .rd-pdf-page { filter: invert(0.88) hue-rotate(180deg) brightness(1.05); box-shadow: none; }
+/* A printed page: ink tones only, with the edges of the pages beneath showing */
+.rd-book .rd-pdf-page {
+  filter: url(#rd-print);
+  box-shadow: 1px 1px 0 var(--rd-edge-1), 2px 2px 0 var(--rd-edge-2), 3px 3px 0 var(--rd-edge-1), 4px 4px 0 var(--rd-edge-2), 0 10px 30px rgba(20, 12, 4, 0.28);
+}
+.rd-book .rd-pdf-pages.is-spread { position: relative; gap: 0; }
+.rd-book .rd-pdf-pages.is-spread .rd-pdf-page:first-child { box-shadow: -1px 1px 0 var(--rd-edge-1), -2px 2px 0 var(--rd-edge-2), -3px 3px 0 var(--rd-edge-1), -4px 4px 0 var(--rd-edge-2), 0 10px 30px rgba(20, 12, 4, 0.28); }
+/* The fold where the two pages meet */
+.rd-book .rd-pdf-pages.is-spread::after {
+  content: "";
+  position: absolute;
+  top: clamp(12px, 2.5vw, 32px);
+  bottom: clamp(12px, 2.5vw, 32px);
+  left: 50%;
+  width: 64px;
+  transform: translateX(-50%);
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(42, 30, 18, 0.07) 38%, rgba(42, 30, 18, 0.2) 50%, rgba(42, 30, 18, 0.07) 62%, transparent);
+}
 
 /* EPUB: a centred column; epub.js paginates inside it */
 .rd-epub { position: absolute; top: 1rem; bottom: 0.5rem; left: max(clamp(1rem, 6vw, 5rem), calc((100% - 1240px) / 2)); right: max(clamp(1rem, 6vw, 5rem), calc((100% - 1240px) / 2)); }
 .rd-epub iframe { background: transparent !important; }
+.rd-book .rd-epub {
+  top: 1.1rem;
+  bottom: 0.9rem;
+  background: var(--rd-paper);
+  border-radius: 2px 3px 3px 2px;
+  box-shadow: 1px 1px 0 var(--rd-edge-1), 2px 2px 0 var(--rd-edge-2), 3px 3px 0 var(--rd-edge-1), 4px 4px 0 var(--rd-edge-2), 0 10px 30px rgba(20, 12, 4, 0.28);
+}
+@media (min-width: 1100px) {
+  .rd-book.rd-spread .rd-epub::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    width: 64px;
+    transform: translateX(-50%);
+    pointer-events: none;
+    z-index: 1;
+    background: linear-gradient(90deg, transparent, rgba(42, 30, 18, 0.06) 38%, rgba(42, 30, 18, 0.18) 50%, rgba(42, 30, 18, 0.06) 62%, transparent);
+  }
+}
+
+/* The page flip: snapshots of the pages, and a leaf hinged at the spine */
+.rd-flip { position: absolute; inset: 0; z-index: 1; pointer-events: none; perspective: 3200px; }
+/* The lifting page may rise past the reading area's edges, as a real one would. */
+.rd-stage:has(.rd-flip) { overflow: visible; }
+.rd-flip-still, .rd-flip-leaf { position: absolute; }
+.rd-flip-still { overflow: hidden; background: var(--rd-paper); }
+.rd-flip-leaf { transform-origin: 0 50%; transform-style: preserve-3d; will-change: transform; }
+.rd-flip-face {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--rd-paper);
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
+  box-shadow: 0 0 18px rgba(0, 0, 0, 0.16);
+}
+.rd-flip-back { transform: rotateY(180deg); }
+/* The back of a page with nothing on it */
+.rd-flip-blank { background: linear-gradient(90deg, rgba(0, 0, 0, 0.05), transparent 12%), var(--rd-paper); }
+.rd-flip-canvas { display: block; width: 100%; height: 100%; }
+.rd-flip-html { position: absolute; inset: 0; overflow: hidden; }
+.rd-flip-html iframe { position: absolute; border: 0; pointer-events: none; background: transparent; }
+/* Light across the bending page: darker towards the spine and the lifting edge */
+.rd-flip-shade {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.32), rgba(0, 0, 0, 0.06) 22%, rgba(255, 255, 255, 0.1) 55%, rgba(0, 0, 0, 0.04) 80%, rgba(0, 0, 0, 0.28));
+}
+.rd-flip-back .rd-flip-shade { transform: scaleX(-1); }
+.rd-flip-cast { position: absolute; inset: 0; opacity: 0; pointer-events: none; background: linear-gradient(90deg, rgba(0, 0, 0, 0.35), transparent 60%); }
+.rd-flip-still-left .rd-flip-cast { background: linear-gradient(270deg, rgba(0, 0, 0, 0.35), transparent 60%); }
+.rd-dark .rd-flip-face { box-shadow: 0 0 18px rgba(0, 0, 0, 0.5); }
+
+/* Zoom (PDF) or text size (EPUB) */
+.rd-zoom {
+  position: absolute;
+  right: clamp(0.75rem, 2vw, 1.5rem);
+  bottom: 0.9rem;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 0.1rem;
+  padding: 0.2rem;
+  border: 1px solid var(--rd-line);
+  border-radius: 999px;
+  background: var(--rd-bar);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+.rd-zoom .rd-btn { min-width: 36px; height: 36px; border-radius: 999px; }
+.rd-zoom .rd-icon { width: 18px; height: 18px; }
+.rd-zoom-level { min-width: 3.4rem; height: 36px; border: 0; border-radius: 999px; background: transparent; color: var(--rd-ink); font: inherit; font-size: 0.82rem; font-variant-numeric: tabular-nums; cursor: pointer; }
+.rd-zoom-level:hover { background: var(--rd-line); }
+.rd:not(.rd-chrome) .rd-zoom { opacity: 0; transform: translateY(10px); pointer-events: none; }
+
+/* The screen shield: covers the book instantly while it could be captured unattended */
+.rd-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 2rem;
+  text-align: center;
+  background: var(--rd-paper);
+  color: var(--rd-muted);
+  font-size: 0.92rem;
+}
+.rd-shield p { margin: 0; max-width: 34ch; }
+.rd-shield .rd-icon { width: 34px; height: 34px; margin-bottom: 0.4rem; color: var(--rd-ink); }
+.rd-shield-title { font-family: var(--font-serif); font-size: 1.3rem; color: var(--rd-ink); }
+.rd.rd-shielded .rd-shield { display: flex; }
+.rd.rd-shielded .rd-stage, .rd.rd-shielded .rd-top, .rd.rd-shielded .rd-bottom { visibility: hidden; }
 
 /* Page-turn zones at the edges */
 .rd-zone {
@@ -6996,11 +7162,14 @@ html.rd-open, html.rd-open body { overflow: hidden; }
 }
 .rd-settings-label { margin: 0.9rem 0 0.45rem; font-size: 0.72rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--rd-muted); }
 .rd-settings-note { margin: 0.5rem 0 0; font-size: 0.75rem; color: var(--rd-muted); }
-.rd-swatches { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; }
+.rd-swatches { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.5rem; }
 .rd-swatch { height: 52px; border-radius: 8px; border: 1px solid rgba(0, 0, 0, 0.15); font: inherit; font-size: 0.82rem; cursor: pointer; }
 .rd-swatch-light { background: #fff; color: #1d1a17; }
 .rd-swatch-sepia { background: #f4ecd8; color: #3b2f22; }
 .rd-swatch-dark { background: #141414; color: #e2ddd5; border-color: rgba(255, 255, 255, 0.2); }
+.rd-swatch-book { display: grid; place-items: center; padding: 7px; background: #6b5745; color: #2a241d; }
+.rd-swatch-book.rd-swatch-cover-white { background: #e0d8c8; }
+.rd-swatch-book span { display: grid; place-items: center; width: 100%; height: 100%; background: #f1e8d4; border-radius: 2px; box-shadow: 1px 1px 0 #d6c9ae; font-family: var(--font-serif); }
 .rd-swatch.is-on { outline: 2px solid var(--rd-accent); outline-offset: 2px; }
 .rd-segment { display: flex; border: 1px solid var(--rd-line); border-radius: 8px; overflow: hidden; }
 .rd-segment button { flex: 1; padding: 0.55rem 0.4rem; border: 0; background: transparent; color: var(--rd-ink); font: inherit; font-size: 0.84rem; cursor: pointer; }

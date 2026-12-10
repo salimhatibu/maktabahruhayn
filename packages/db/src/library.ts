@@ -11,6 +11,33 @@ import { isCardHandle } from "./taaruf-cards"
 
 export type LibraryFormat = "pdf" | "epub" | "audio" | "video" | "file" | "cards"
 
+/**
+ * How one format of a product reaches the buyer. A product can mix them: a
+ * Paperback (physical) beside an eBook (digital).
+ */
+export type DeliveryType = "physical" | "digital"
+
+export const DELIVERY_TYPES: readonly DeliveryType[] = ["physical", "digital"]
+
+export const asDeliveryType = (value: unknown): DeliveryType => (value === "digital" ? "digital" : "physical")
+
+/** Read in the Digital Products library. */
+export const isDigitalDelivery = (type: string | null | undefined) => type === "digital"
+
+/** Needs a parcel. */
+export const isShippedDelivery = (type: string | null | undefined) => type !== "digital"
+
+/** SQL: an order line (`oi`) that unlocks a library title. */
+export const DIGITAL_LINE_SQL = `oi.delivery_type = 'digital'`
+
+/**
+ * SQL: the file for an order line (`oi`, with its variant as `v`): the bought
+ * format's own file, or, if that format was since removed, the product's first
+ * digital file, so a buyer never loses a book over a catalogue edit.
+ */
+export const ORDER_LINE_FILE_SQL = `COALESCE(v.digital_file_url, (SELECT v2.digital_file_url FROM variant v2
+    WHERE v2.product_id = oi.product_id AND v2.digital_file_url IS NOT NULL ORDER BY v2.rank LIMIT 1))`
+
 export type LibraryItem = {
   productId: string
   handle: string
@@ -61,28 +88,49 @@ type OwnedRow = {
   last_read_at: string | null
 }
 
+/** Which file to open when a buyer owns several digital formats of one book: reading first. */
+const FORMAT_PREFERENCE: LibraryFormat[] = ["cards", "epub", "pdf", "audio", "video", "file"]
+
+/**
+ * One row per owned product. Each paid digital order line is read, then lines
+ * for the same book are merged: the earliest purchase, whether any was placed
+ * from the account, and the file of the most readable format owned.
+ */
 async function digitalOrderRows(db: D1, customerId: string, productId?: string) {
   const { results } = await db
     .prepare(
-      `SELECT p.id AS product_id, p.handle, p.title, p.subtitle, b.author, p.thumbnail, p.digital_file_url,
-              MIN(o.created_at) AS purchased_at, MAX(o.customer_id = c.id) AS by_account,
+      `SELECT p.id AS product_id, p.handle, p.title, p.subtitle, b.author, p.thumbnail,
+              ${ORDER_LINE_FILE_SQL} AS digital_file_url,
+              o.created_at AS purchased_at, (o.customer_id = c.id) AS by_account,
               lp.percent, lp.updated_at AS last_read_at
          FROM customer c
          JOIN "order" o ON o.customer_id = c.id OR lower(trim(o.email)) = lower(trim(c.email))
          JOIN order_item oi ON oi.order_id = o.id
-         JOIN variant v ON v.id = oi.variant_id
-         JOIN product p ON p.id = v.product_id
+         LEFT JOIN variant v ON v.id = oi.variant_id
+         JOIN product p ON p.id = oi.product_id
          LEFT JOIN book b ON b.product_id = p.id
          LEFT JOIN library_progress lp ON lp.customer_id = c.id AND lp.product_id = p.id
         WHERE c.id = ?1
           AND o.payment_status = 'captured' AND o.status != 'cancelled'
-          AND p.delivery_type = 'digital'
-          AND (?2 IS NULL OR p.id = ?2 OR p.handle = ?2)
-        GROUP BY p.id`
+          AND ${DIGITAL_LINE_SQL}
+          AND (?2 IS NULL OR p.id = ?2 OR p.handle = ?2)`
     )
     .bind(customerId, productId ?? null)
     .all<OwnedRow>()
-  return results
+
+  const rank = (row: OwnedRow) => FORMAT_PREFERENCE.indexOf(libraryFormat(row.handle, row.digital_file_url))
+  const merged = new Map<string, OwnedRow>()
+  for (const row of results) {
+    const seen = merged.get(row.product_id)
+    if (!seen) {
+      merged.set(row.product_id, { ...row })
+      continue
+    }
+    if (row.purchased_at < seen.purchased_at) seen.purchased_at = row.purchased_at
+    if (Number(row.by_account)) seen.by_account = 1
+    if (row.digital_file_url && (!seen.digital_file_url || rank(row) < rank(seen))) seen.digital_file_url = row.digital_file_url
+  }
+  return [...merged.values()]
 }
 
 async function isVerified(db: D1, customerId: string) {
@@ -212,10 +260,8 @@ export async function saveReadingState(
 export async function digitalItemsInOrder(db: D1, orderId: string): Promise<number> {
   const row = await db
     .prepare(
-      `SELECT COUNT(DISTINCT p.id) AS n FROM order_item oi
-         JOIN variant v ON v.id = oi.variant_id
-         JOIN product p ON p.id = v.product_id
-        WHERE oi.order_id = ?1 AND p.delivery_type = 'digital'`
+      `SELECT COUNT(DISTINCT oi.product_id) AS n FROM order_item oi
+        WHERE oi.order_id = ?1 AND ${DIGITAL_LINE_SQL}`
     )
     .bind(orderId)
     .first<{ n: number }>()

@@ -234,6 +234,7 @@ export type OrderSummary = {
     quantity: number
     unit_price: number
     total?: number
+    delivery_type: "physical" | "digital"
   }[]
   shipping_address?: Record<string, string | null> | null
   shipping_methods?: { name: string; amount: number }[]
@@ -287,6 +288,7 @@ function toOrderSummary(order: DbOrderSummary): OrderSummary {
       quantity: item.quantity,
       unit_price: toMajor(item.unitPriceMinor),
       total: toMajor(item.unitPriceMinor * item.quantity),
+      delivery_type: item.deliveryType,
     })),
   }
 }

@@ -4,7 +4,9 @@ import { db } from "@/lib/db"
 
 type Row = {
   id: string
+  product_id: string
   title: string
+  format_name: string
   handle: string
   status: string
   thumbnail: string | null
@@ -14,18 +16,20 @@ type Row = {
   opened: number
 }
 
-/** GET /api/digital-products - every digital product, where its file lives, and how many have bought it. */
+/** GET /api/digital-products - every digital format, where its file lives, and how many have bought it. */
 export async function GET() {
   const { results } = await (await db())
     .prepare(
-      `SELECT p.id, p.title, p.handle, p.status, p.thumbnail, p.digital_file_url, p.updated_at,
+      `SELECT v.id, p.id AS product_id, p.title, v.option_value AS format_name, p.handle, p.status,
+              COALESCE(v.image, p.thumbnail) AS thumbnail, v.digital_file_url, p.updated_at,
               (SELECT COUNT(DISTINCT lower(trim(o.email))) FROM "order" o
-                 JOIN order_item oi ON oi.order_id = o.id JOIN variant v ON v.id = oi.variant_id
-                WHERE v.product_id = p.id AND o.payment_status = 'captured' AND o.status != 'cancelled') AS buyers,
+                 JOIN order_item oi ON oi.order_id = o.id
+                WHERE oi.variant_id = v.id AND o.payment_status = 'captured' AND o.status != 'cancelled') AS buyers,
               (SELECT COUNT(*) FROM library_progress lp WHERE lp.product_id = p.id) AS opened
-         FROM product p
-        WHERE p.deleted_at IS NULL AND p.delivery_type = 'digital'
-        ORDER BY p.updated_at DESC`
+         FROM variant v
+         JOIN product p ON p.id = v.product_id
+        WHERE p.deleted_at IS NULL AND v.delivery_type = 'digital'
+        ORDER BY p.updated_at DESC, v.rank`
     )
     .all<Row>()
 
@@ -33,7 +37,9 @@ export async function GET() {
     const cards = isCardHandle(row.handle)
     return {
       id: row.id,
+      productId: row.product_id,
       title: row.title,
+      formatName: row.format_name,
       handle: row.handle,
       status: row.status,
       thumbnail: row.thumbnail,

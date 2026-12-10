@@ -274,7 +274,7 @@ export async function luluCartLines(db: D1, cartId: string): Promise<LuluCostInp
          JOIN variant v ON v.id = ci.variant_id
          JOIN product p ON p.id = v.product_id
          LEFT JOIN publication pub ON pub.product_id = p.id
-        WHERE ci.cart_id = ?1 AND p.delivery_type != 'digital'`
+        WHERE ci.cart_id = ?1 AND v.delivery_type != 'digital'`
     )
     .bind(cartId)
     .all<{ quantity: number; page_count: number | null; pod_package_id: string | null }>()
@@ -443,9 +443,8 @@ export async function suggestLuluPrintJob(db: D1, orderId: string) {
               pub.pod_package_id AS podPackageId, pub.cover_url AS coverUrl, pub.interior_url AS interiorUrl
          FROM order_item oi
          LEFT JOIN variant v ON v.id = oi.variant_id
-         LEFT JOIN product p ON p.id = v.product_id
-         LEFT JOIN publication pub ON pub.product_id = p.id
-        WHERE oi.order_id = ?1 AND COALESCE(p.delivery_type, 'physical') != 'digital'`
+         LEFT JOIN publication pub ON pub.product_id = COALESCE(oi.product_id, v.product_id)
+        WHERE oi.order_id = ?1 AND COALESCE(oi.delivery_type, v.delivery_type, 'physical') != 'digital'`
     )
     .bind(orderId)
     .all<{

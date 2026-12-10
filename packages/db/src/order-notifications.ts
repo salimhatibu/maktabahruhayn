@@ -3,6 +3,7 @@ import type { D1 } from "./client"
 import { getSettings } from "./catalogue"
 import { toMajor } from "./money"
 import { DEFAULT_SETTINGS, type EmailSettings } from "./settings-defaults"
+import { DIGITAL_LINE_SQL, ORDER_LINE_FILE_SQL } from "./library"
 import { isCardHandle } from "./taaruf-cards"
 import { newId } from "./writes"
 
@@ -64,9 +65,9 @@ async function sendOrderNotification(
   }>(db)
   const digitalItems = event === "digital_delivery" && order.payment_status === "captured" && order.status !== "cancelled"
     ? await db.prepare(
-      `SELECT oi.id, oi.product_title, p.handle, p.digital_file_url FROM order_item oi
-       JOIN variant v ON v.id = oi.variant_id JOIN product p ON p.id = v.product_id
-       WHERE oi.order_id = ?1 AND p.delivery_type = 'digital'`
+      `SELECT oi.id, oi.product_title, p.handle, ${ORDER_LINE_FILE_SQL} AS digital_file_url FROM order_item oi
+       LEFT JOIN variant v ON v.id = oi.variant_id JOIN product p ON p.id = oi.product_id
+       WHERE oi.order_id = ?1 AND ${DIGITAL_LINE_SQL}`
     ).bind(orderId).all<{ id: string; product_title: string; handle: string; digital_file_url: string | null }>()
     : null
   // Ta'aruf Cards have no file: they are read in the account, so they get one

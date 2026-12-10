@@ -860,7 +860,7 @@ await test("the admin can add several towns in the same county through the API",
 })
 
 await test("digital-only orders have no shipping charge while mixed carts require delivery", async () => {
-  await db.prepare(`UPDATE product SET delivery_type = 'digital' WHERE id = ?1`).bind(B.product_id).run()
+  await db.prepare(`UPDATE variant SET delivery_type = 'digital' WHERE product_id = ?1`).bind(B.product_id).run()
   try {
     const id = await cartWith([[B.variant_id, 1]], { currency: "kes" })
     let cart = await lib.getCart(db, id)
@@ -898,7 +898,7 @@ await test("digital-only orders have no shipping charge while mixed carts requir
     assert.equal(JSON.parse(order.shipping_address).address_1, "1 Road")
     assert.equal(JSON.parse(order.shipping_method).name, "Digital delivery")
   } finally {
-    await db.prepare(`UPDATE product SET delivery_type = 'physical' WHERE id = ?1`).bind(B.product_id).run()
+    await db.prepare(`UPDATE variant SET delivery_type = 'physical' WHERE product_id = ?1`).bind(B.product_id).run()
   }
 })
 
@@ -926,7 +926,7 @@ await test("paid digital orders email one usable link and reject unpaid or misma
     },
   }
   process.env.R2_PUBLIC_URL = "https://media.example.invalid"
-  await db.prepare(`UPDATE product SET delivery_type = 'digital', digital_file_url = 'https://media.example.invalid/digital/test.pdf' WHERE id = ?1`).bind(B.product_id).run()
+  await db.prepare(`UPDATE variant SET delivery_type = 'digital', digital_file_url = 'https://media.example.invalid/digital/test.pdf' WHERE product_id = ?1`).bind(B.product_id).run()
   let orderId
   try {
     const cartId = await cartWith([[B.variant_id, 1]], { currency: "kes" })
@@ -951,10 +951,10 @@ await test("paid digital orders email one usable link and reject unpaid or misma
       assert.ok(!email.html.includes("media.example.invalid"))
       return Response.json({ id: "email-id" })
     }
-    await db.prepare(`UPDATE product SET digital_file_url = 'https://other.example/file.pdf' WHERE id = ?1`).bind(B.product_id).run()
+    await db.prepare(`UPDATE variant SET digital_file_url = 'https://other.example/file.pdf' WHERE product_id = ?1`).bind(B.product_id).run()
     assert.equal((await lib.notifyOrder(db, orderId, "digital_delivery", config)).ok, false)
     assert.equal(sent, 0)
-    await db.prepare(`UPDATE product SET digital_file_url = 'https://media.example.invalid/digital/test.pdf' WHERE id = ?1`).bind(B.product_id).run()
+    await db.prepare(`UPDATE variant SET digital_file_url = 'https://media.example.invalid/digital/test.pdf' WHERE product_id = ?1`).bind(B.product_id).run()
     const head = globalThis.__digitalTestBucket.head
     globalThis.__digitalTestBucket.head = async () => null
     assert.equal((await lib.notifyOrder(db, orderId, "digital_delivery", config)).ok, false)
@@ -984,7 +984,7 @@ await test("paid digital orders email one usable link and reject unpaid or misma
     else process.env.R2_PUBLIC_URL = originalPublicUrl
     delete globalThis.__digitalTestDb
     delete globalThis.__digitalTestBucket
-    await db.prepare(`UPDATE product SET delivery_type = 'physical', digital_file_url = NULL WHERE id = ?1`).bind(B.product_id).run()
+    await db.prepare(`UPDATE variant SET delivery_type = 'physical', digital_file_url = NULL WHERE product_id = ?1`).bind(B.product_id).run()
   }
 })
 
@@ -997,7 +997,7 @@ await test("completing a paid order as admin sends digital access independently 
   process.env.EMAIL_API_KEY = "test"
   process.env.STOREFRONT_URL = "https://example.invalid"
   process.env.R2_PUBLIC_URL = "https://media.example.invalid"
-  await db.prepare(`UPDATE product SET delivery_type = 'digital', digital_file_url = 'https://media.example.invalid/digital/test.pdf' WHERE id = ?1`).bind(B.product_id).run()
+  await db.prepare(`UPDATE variant SET delivery_type = 'digital', digital_file_url = 'https://media.example.invalid/digital/test.pdf' WHERE product_id = ?1`).bind(B.product_id).run()
   try {
     const cartId = await cartWith([[B.variant_id, 1]], { currency: "kes" })
     await lib.setCartFields(db, cartId, { shippingOptionId: lib.DIGITAL_DELIVERY_ID, shippingTotalMinor: 0 })
@@ -1030,7 +1030,7 @@ await test("completing a paid order as admin sends digital access independently 
     }
     delete globalThis.__digitalTestDb
     delete globalThis.__digitalTestBucket
-    await db.prepare(`UPDATE product SET delivery_type = 'physical', digital_file_url = NULL WHERE id = ?1`).bind(B.product_id).run()
+    await db.prepare(`UPDATE variant SET delivery_type = 'physical', digital_file_url = NULL WHERE product_id = ?1`).bind(B.product_id).run()
   }
 })
 
@@ -2191,7 +2191,7 @@ await test("the Digital Products library follows paid orders, like Ta'aruf Cards
   const email = `library_${stamp}@x.com`
   const owner = await lib.createCustomer(db, { email, password: "password-library" })
   const other = await lib.createCustomer(db, { email: `library_other_${stamp}@x.com`, password: "password-other" })
-  await db.prepare(`UPDATE product SET delivery_type = 'digital', digital_file_url = 'library:library/abc-book.pdf' WHERE id = ?1`).bind(B.product_id).run()
+  await db.prepare(`UPDATE variant SET delivery_type = 'digital', digital_file_url = 'library:library/abc-book.pdf' WHERE product_id = ?1`).bind(B.product_id).run()
   try {
     assert.equal(await lib.hasLibrary(db, owner.customerId), false)
     // A guest order under the owner's email waits for verification.
@@ -2233,7 +2233,66 @@ await test("the Digital Products library follows paid orders, like Ta'aruf Cards
     await db.prepare(`DELETE FROM order_item WHERE order_id = ?1`).bind(guestOrder).run()
     assert.equal(await lib.getOwnedLibraryItem(db, owner.customerId, B.handle), null)
   } finally {
-    await db.prepare(`UPDATE product SET delivery_type = 'physical', digital_file_url = NULL WHERE id = ?1`).bind(B.product_id).run()
+    await db.prepare(`UPDATE variant SET delivery_type = 'physical', digital_file_url = NULL WHERE product_id = ?1`).bind(B.product_id).run()
+  }
+})
+
+await test("one book sells a printed and a digital format side by side", async () => {
+  const stamp = Date.now()
+  const owner = await lib.createCustomer(db, { email: `formats_${stamp}@x.com`, password: "password-formats" })
+  const ebook = `var_ebook_${stamp}`
+  // An eBook format on B's product, priced like its print edition.
+  await db.batch([
+    db.prepare(
+      `INSERT INTO variant (id, product_id, title, option_value, system_sku, manage_inventory, rank, delivery_type, digital_file_url)
+       VALUES (?1, ?2, 'eBook', 'eBook', ?3, 0, 9, 'digital', 'library:library/formats-book.epub')`
+    ).bind(ebook, B.product_id, `SKU-${ebook}`),
+    db.prepare(
+      `INSERT INTO variant_price (variant_id, currency_code, kind, amount_minor)
+       SELECT ?1, currency_code, kind, amount_minor FROM variant_price WHERE variant_id = ?2 AND price_list_id IS NULL`
+    ).bind(ebook, B.variant_id),
+  ])
+  try {
+    // A third delivery kind is refused by the database.
+    await assert.rejects(db.prepare(`UPDATE variant SET delivery_type = 'both' WHERE id = ?1`).bind(ebook).run())
+
+    // The print edition ships; the eBook does not, and sells anywhere.
+    const shipped = await lib.getCart(db, await cartWith([[B.variant_id, 1]], { currency: "kes" }))
+    assert.equal(shipped.requiresShipping, true)
+    const digitalOnly = await lib.getCart(db, await cartWith([[ebook, 1]], { currency: "kes" }))
+    assert.equal(digitalOnly.requiresShipping, false)
+    assert.equal(digitalOnly.lines[0].deliveryType, "digital")
+    const mixed = await lib.getCart(db, await cartWith([[B.variant_id, 1], [ebook, 1]], { currency: "kes" }))
+    assert.equal(mixed.requiresShipping, true)
+    assert.equal(await lib.variantShipsTo(db, ebook, "us"), true)
+
+    // Buying the print edition puts nothing in the library.
+    const printOrder = await paidCardOrder(B.variant_id, { customerId: owner.customerId, email: `formats_${stamp}@x.com` }).catch(() => null)
+    if (printOrder) assert.equal(await lib.hasLibrary(db, owner.customerId), false)
+
+    // Buying the eBook does; the order line remembers what was bought.
+    const ebookOrder = await paidCardOrder(ebook, { customerId: owner.customerId, email: `formats_${stamp}@x.com` })
+    const line = await one(`SELECT product_id, delivery_type FROM order_item WHERE order_id = ?1`, ebookOrder)
+    assert.deepEqual([line.product_id, line.delivery_type], [B.product_id, "digital"])
+    const item = await lib.getOwnedLibraryItem(db, owner.customerId, B.handle)
+    assert.deepEqual([item.format, item.fileUrl], ["epub", "library:library/formats-book.epub"])
+    assert.equal(await lib.digitalItemsInOrder(db, ebookOrder), 1)
+
+    // The order summary carries each item's delivery type, so a paid digital-only
+    // order reads as complete rather than stuck on "processing".
+    const summary = await lib.getOrder(db, ebookOrder)
+    assert.deepEqual(summary.items.map((i) => i.deliveryType), ["digital"])
+    assert.equal(summary.paymentStatus, "captured")
+
+    // Removing the eBook format later does not take the book away from its buyer.
+    await db.prepare(`DELETE FROM variant WHERE id = ?1`).bind(ebook).run()
+    assert.ok(await lib.getOwnedLibraryItem(db, owner.customerId, B.handle), "still owned after the format was removed")
+
+    // Editing the catalogue never turns a print purchase into a digital one.
+    await db.prepare(`UPDATE order_item SET delivery_type = 'physical' WHERE order_id = ?1`).bind(ebookOrder).run()
+    assert.equal(await lib.getOwnedLibraryItem(db, owner.customerId, B.handle), null)
+  } finally {
+    await db.prepare(`DELETE FROM variant WHERE id = ?1`).bind(ebook).run()
   }
 })
 
@@ -2255,7 +2314,7 @@ await test("library files reach only their signed-in owner, through the reader",
       return { body: new Response(slice).body, size: bytes.length }
     },
   }
-  await db.prepare(`UPDATE product SET delivery_type = 'digital', digital_file_url = 'library:library/abc-book.pdf' WHERE id = ?1`).bind(B.product_id).run()
+  await db.prepare(`UPDATE variant SET delivery_type = 'digital', digital_file_url = 'library:library/abc-book.pdf' WHERE product_id = ?1`).bind(B.product_id).run()
   const get = (headers = {}) =>
     libraryFileRoute.GET(new Request(`https://example.invalid/api/library/${B.handle}/file`, { headers }), { params: Promise.resolve({ handle: B.handle }) })
   try {
@@ -2293,7 +2352,7 @@ await test("library files reach only their signed-in owner, through the reader",
     delete globalThis.__libraryTestDb
     delete globalThis.__libraryTestBucket
     delete globalThis.__libraryTestCustomer
-    await db.prepare(`UPDATE product SET delivery_type = 'physical', digital_file_url = NULL WHERE id = ?1`).bind(B.product_id).run()
+    await db.prepare(`UPDATE variant SET delivery_type = 'physical', digital_file_url = NULL WHERE product_id = ?1`).bind(B.product_id).run()
   }
 })
 

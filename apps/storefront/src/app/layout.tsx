@@ -1,4 +1,5 @@
 import type { Metadata } from "next"
+import { headers } from "next/headers"
 import localFont from "next/font/local"
 import { BackToTop } from "@/components/back-to-top"
 import { CartProvider } from "@/components/cart-context"
@@ -13,6 +14,7 @@ import { getFreeShipping } from "@/lib/catalogue"
 import { currentRegion, listRegionOptions } from "@/lib/region-context"
 import { siteUrl } from "@/lib/config"
 import { currentLocale, isRtl } from "@/lib/i18n"
+import { PREVIEW_HEADER } from "@/lib/maintenance"
 import { getSiteConfig, themeCss, whatsappLink } from "@/lib/site-config"
 import "./globals.css"
 
@@ -59,7 +61,8 @@ export const metadata: Metadata = {
 }
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  const [region, locale] = await Promise.all([currentRegion(), currentLocale()])
+  const [region, locale, requestHeaders] = await Promise.all([currentRegion(), currentLocale(), headers()])
+  const previewing = requestHeaders.get(PREVIEW_HEADER) === "1"
   const [regions, cart, threshold, customer, site] = await Promise.all([
     Promise.resolve(listRegionOptions()),
     getCart(),
@@ -80,6 +83,12 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
           freeShippingThreshold={threshold}
           currency={region.currency}
         >
+          {previewing ? (
+            <div className="preview-bar" role="status">
+              <span>Preview: the shop is in maintenance mode, and visitors see the maintenance page.</span>
+              <a href="?preview=exit">Exit preview</a>
+            </div>
+          ) : null}
           {site.content.announcement ? <div className="announcement">{site.content.announcement}</div> : null}
           <SiteHeader
             region={region}

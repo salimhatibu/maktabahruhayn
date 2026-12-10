@@ -1,4 +1,4 @@
-import { LIBRARY_PATH, TAARUF_CARDS_PATH, isCardHandle } from "@maktabah/db"
+import { DIGITAL_LINE_SQL, LIBRARY_PATH, TAARUF_CARDS_PATH, isCardHandle } from "@maktabah/db"
 import { db } from "@/lib/db"
 
 export const dynamic = "force-dynamic"
@@ -13,10 +13,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ orde
   const row = await (await db()).prepare(
     `SELECT p.handle FROM "order" o
      JOIN order_item oi ON oi.order_id = o.id
-     JOIN variant v ON v.id = oi.variant_id
-     JOIN product p ON p.id = v.product_id
+     JOIN product p ON p.id = oi.product_id
      WHERE o.id = ?1 AND oi.id = ?2 AND o.payment_status = 'captured'
-       AND o.status != 'cancelled' AND p.delivery_type = 'digital'`
+       AND o.status != 'cancelled' AND ${DIGITAL_LINE_SQL}`
   ).bind(orderId, itemId).first<{ handle: string }>()
   if (!row) return new Response("Digital product not found.", { status: 404, headers: { "Cache-Control": "private, no-store" } })
 

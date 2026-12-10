@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server"
-import { DEFAULT_SETTINGS, withDefaults, type SettingsKey } from "@maktabah/db"
+import { DEFAULT_SETTINGS, newId, withDefaults, type MaintenanceSettings, type SettingsKey } from "@maktabah/db"
 import { db } from "@/lib/db"
 
 /**
@@ -50,6 +50,16 @@ export async function POST(request: NextRequest, context: { params: Promise<{ ke
 
   const body = (await request.json()) as { value?: Record<string, unknown> }
   const value = withDefaults(section, body.value ?? null)
+  if (section === "maintenance") {
+    // The preview link's secret is minted here, never in the browser. Saving
+    // an empty token issues a new one, which revokes every earlier link.
+    const maintenance = value as MaintenanceSettings
+    maintenance.enabled = Boolean(maintenance.enabled)
+    maintenance.message = String(maintenance.message ?? "").slice(0, 500)
+    if (typeof maintenance.token !== "string" || !/^pv_[a-z0-9]{20,}$/.test(maintenance.token)) {
+      maintenance.token = newId("pv")
+    }
+  }
 
   await (await db())
     .prepare(

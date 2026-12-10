@@ -30,6 +30,7 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ id
     database
       .prepare(
         `SELECT v.id, v.option_value, v.system_sku, v.custom_sku, v.low_stock_threshold, v.cost_minor, v.image,
+                v.delivery_type, v.digital_file_url,
                 v.length_cm, v.width_cm, v.height_cm, v.weight_g, v.manage_inventory, v.allow_backorder,
                 (SELECT amount_minor FROM variant_price WHERE variant_id = v.id AND kind = 'base' AND currency_code = 'kes') AS base_kes,
                 (SELECT amount_minor FROM variant_price WHERE variant_id = v.id AND kind = 'sale' AND currency_code = 'kes') AS sale_kes,
@@ -122,6 +123,8 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ id
       variants: variants.results.map((variant) => ({
         id: variant.id,
         option_value: variant.option_value,
+        delivery_type: variant.delivery_type || "physical",
+        digital_file_url: variant.digital_file_url || null,
         system_sku: variant.system_sku,
         custom_sku: variant.custom_sku,
         // The editor works in KES major units, as it always has.

@@ -6,11 +6,18 @@ import { BookCover } from "./book-cover"
 import { findKenyaCounty } from "@maktabah/shared"
 
 export function orderStatusLabel(order: OrderSummary) {
-  const delivered = order.fulfillments?.some((f) => f.delivered_at)
-  if (order.status === "canceled") {
+  if (order.status === "cancelled" || order.status === "canceled") {
     return "Canceled"
   }
-  if (delivered) {
+  if (order.status === "completed") {
+    return "Completed"
+  }
+  const paid = order.payment_status === "captured" || order.payment_status === "authorized"
+  if (!paid) {
+    return titleCase(order.payment_status || "pending")
+  }
+  // Physical items follow the shipment: Preparing shipment → Shipped → Delivered.
+  if (order.fulfillments?.some((f) => f.delivered_at)) {
     return "Delivered"
   }
   if (order.fulfillment_status === "shipped" || order.fulfillments?.some((f) => f.shipped_at)) {
@@ -19,7 +26,13 @@ export function orderStatusLabel(order: OrderSummary) {
   if (order.fulfillments?.length) {
     return "Preparing shipment"
   }
-  return order.payment_status === "captured" || order.payment_status === "authorized" ? "Processing" : titleCase(order.payment_status || "pending")
+  // No shipment yet. A digital-only order needs nothing shipped, so once the
+  // payment is captured the customer has everything: it is complete.
+  const hasPhysical = order.items.some((item) => item.delivery_type !== "digital")
+  if (!hasPhysical) {
+    return order.payment_status === "captured" ? "Completed" : "Processing"
+  }
+  return "Processing"
 }
 
 export function OrderDetails({ order }: { order: OrderSummary }) {

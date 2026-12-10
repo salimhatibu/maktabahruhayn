@@ -7,6 +7,7 @@ import { ImageManager } from "@/components/image-manager"
 import { ColorPicker } from "@/components/color-picker"
 import { ErrorNote, Field, PageHeader, Section } from "@/components/kit"
 import { ListEditor } from "@/components/list-editor"
+import { MaintenanceCard } from "@/components/maintenance-card"
 import { useSettings } from "@/lib/api"
 
 type Promo = { text: string; href: string }
@@ -89,6 +90,8 @@ const StorefrontPage = () => {
         actions={<Button isLoading={settings.saving} onClick={save}>Save changes</Button>}
       />
       <ErrorNote message={settings.error} />
+
+      <MaintenanceCard />
 
       <Section title="Announcement" description="Optional banner above the header (e.g. Eid closing dates). Leave empty to hide.">
         <Input value={form.announcement} onChange={(e) => setForm({ ...form, announcement: e.target.value })} />

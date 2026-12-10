@@ -59,6 +59,8 @@ export type BookDetail = BookSummary & {
     id: string
     title: string
     optionValue: string
+    /** physical ships; digital is read in the library. */
+    delivery: "physical" | "digital"
     /** This format's own picture, or null to fall back to the book's images. */
     image: string | null
     sku: string

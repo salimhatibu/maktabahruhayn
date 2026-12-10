@@ -89,9 +89,18 @@ type Meta = {
   storefront_url: string;
 };
 
+type Delivery = "physical" | "digital";
+
+const DELIVERY_OPTIONS: { value: Delivery; label: string }[] = [
+  { value: "physical", label: "Shipped" },
+  { value: "digital", label: "Digital" },
+];
+
 type LoadedVariant = {
   id: string;
   option_value: string;
+  delivery_type: Delivery;
+  digital_file_url: string | null;
   system_sku: string;
   custom_sku: string | null;
   selling_price: number;
@@ -155,7 +164,13 @@ type VariantForm = {
   low_stock_threshold: string;
   image: string;
   stock: Record<string, string>;
+  delivery: Delivery;
+  digital_file_url: string;
 };
+
+/** True when some format is posted to the buyer. */
+const shipsSomething = (f: { variants: { delivery: Delivery }[] }) =>
+  f.variants.some((v) => v.delivery !== "digital");
 
 /**
  * One picture for one format. Kept separate from the product gallery: this is
@@ -303,8 +318,6 @@ type Form = {
   unit: string;
   product_type: "standard" | "bundle";
   bundle_items: BundleItem[];
-  delivery_type: "physical" | "digital";
-  digital_file_url: string;
   track_inventory: boolean;
   allow_backorder: boolean;
   shipping_size: string;
@@ -436,8 +449,14 @@ function toLocalInput(iso: string | null) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function emptyVariant(locations: Location[], option_value = ""): VariantForm {
+function emptyVariant(
+  locations: Location[],
+  option_value = "",
+  delivery: Delivery = "physical",
+): VariantForm {
   return {
+    delivery,
+    digital_file_url: "",
     key: nextKey(),
     option_value,
     system_sku: null,
@@ -463,8 +482,6 @@ function blankForm(meta: Meta): Form {
     unit: meta.catalog.units[0] || "item",
     product_type: "standard",
     bundle_items: [],
-    delivery_type: "physical",
-    digital_file_url: "",
     track_inventory: true,
     allow_backorder: false,
     shipping_size: "small",
@@ -499,8 +516,6 @@ function toForm(p: LoadedProduct, meta: Meta): Form {
     unit: p.unit,
     product_type: p.product_type,
     bundle_items: p.bundle_items,
-    delivery_type: p.delivery_type,
-    digital_file_url: p.digital_file_url || "",
     track_inventory: p.track_inventory,
     allow_backorder: p.allow_backorder,
     shipping_size: p.shipping_size,
@@ -516,6 +531,8 @@ function toForm(p: LoadedProduct, meta: Meta): Form {
       key: v.id,
       id: v.id,
       option_value: v.option_value,
+      delivery: v.delivery_type || "physical",
+      digital_file_url: v.digital_file_url || "",
       system_sku: v.system_sku,
       custom_sku: v.custom_sku || "",
       selling_price: str(v.selling_price || null),
@@ -567,6 +584,8 @@ function duplicateOf(f: Form, locations: Location[]): Form {
       id: undefined,
       system_sku: null,
       custom_sku: "",
+      // A copy gets its own upload: replacing one product's file deletes the old one.
+      digital_file_url: "",
       stock: Object.fromEntries(locations.map((l) => [l.id, "0"])),
     })),
   };
@@ -590,14 +609,11 @@ function toPayload(f: Form, locations: Location[]) {
     unit: f.unit,
     product_type: f.product_type,
     bundle_items: f.product_type === "bundle" ? f.bundle_items : [],
-    delivery_type: f.delivery_type,
-    digital_file_url:
-      f.delivery_type === "digital" ? f.digital_file_url || null : null,
     track_inventory: f.track_inventory,
     allow_backorder: f.allow_backorder,
-    shipping_size: f.delivery_type === "digital" ? "small" : f.shipping_size,
+    shipping_size: shipsSomething(f) ? f.shipping_size : "small",
     custom_dimensions:
-      f.shipping_size === "custom" && f.delivery_type === "physical"
+      f.shipping_size === "custom" && shipsSomething(f)
         ? {
             length: Number(f.dims.length),
             width: Number(f.dims.width),
@@ -616,6 +632,9 @@ function toPayload(f: Form, locations: Location[]) {
       cost: num(v.cost),
       low_stock_threshold: num(v.low_stock_threshold),
       image: v.image.trim() || null,
+      delivery_type: v.delivery,
+      digital_file_url:
+        v.delivery === "physical" ? null : v.digital_file_url || null,
       stock: locations.map((l) => ({
         location_id: l.id,
         quantity: Math.max(0, Math.floor(Number(v.stock[l.id]) || 0)),
@@ -666,7 +685,7 @@ function validate(f: Form): Record<string, string> {
       errors[`${v.key}.original_price`] = "Must be higher than the price";
     }
   });
-  if (f.shipping_size === "custom" && f.delivery_type === "physical") {
+  if (f.shipping_size === "custom" && shipsSomething(f)) {
     for (const k of ["length", "width", "height", "weight"] as const) {
       if (!(Number(f.dims[k]) > 0)) {
         errors[`dims.${k}`] = "Required";
@@ -916,6 +935,7 @@ const SECTIONS = [
   { id: "media", label: "Images" },
   { id: "pricing", label: "Pricing" },
   { id: "inventory", label: "Inventory" },
+  { id: "delivery", label: "Delivery" },
   { id: "shipping", label: "Shipping" },
   { id: "details", label: "Book details" },
   { id: "extras", label: "Product page" },
@@ -969,7 +989,11 @@ const ProductEditorPage = () => {
     const blank = blankForm(meta.data);
     const base = isNew
       ? digital
-        ? { ...blank, delivery_type: "digital" as const, track_inventory: false }
+        ? {
+            ...blank,
+            track_inventory: false,
+            variants: [emptyVariant(meta.data.locations, "eBook", "digital")],
+          }
         : blank
       : toForm(product as LoadedProduct, meta.data);
     const next = isNew && copyFrom ? copyFrom : base;
@@ -1424,6 +1448,13 @@ const ProductEditorPage = () => {
             setVariant={setVariant}
             locations={m.locations}
             multi={multi}
+          />
+
+          <DeliveryCard
+            form={form}
+            setForm={setForm}
+            setVariant={setVariant}
+            locations={m.locations}
           />
 
           <ShippingCard
@@ -2061,7 +2092,11 @@ function PricingCard({
                       />
                     </td>
                     <td className="px-2 py-2.5 text-right">
-                      {form.track_inventory ? (
+                      {v.delivery === "digital" ? (
+                        <span className="txt-compact-xsmall text-ui-fg-subtle inline-block pt-1.5">
+                          Digital
+                        </span>
+                      ) : form.track_inventory ? (
                         locations.length === 1 ? (
                           <Input
                             size="small"
@@ -2462,16 +2497,7 @@ function ShippingCard({
       title="Shipping"
       description="Used to quote courier rates at checkout."
     >
-      <Segment
-        label="Delivery type"
-        value={form.delivery_type}
-        onChange={(v) => set("delivery_type", v)}
-        options={[
-          { value: "physical", label: "Physical product" },
-          { value: "digital", label: "Digital download" },
-        ]}
-      />
-      {form.delivery_type === "physical" ? (
+      {shipsSomething(form) ? (
         <>
           <div
             className="grid gap-2 sm:grid-cols-2"
@@ -2565,11 +2591,95 @@ function ShippingCard({
           ) : null}
         </>
       ) : (
-        <DigitalFileUpload
-          url={form.digital_file_url}
-          onChange={(url) => set("digital_file_url", url)}
-        />
+        <Text size="small" className="text-ui-fg-subtle">
+          Every format is digital, so nothing is shipped. Buyers skip delivery
+          at checkout.
+        </Text>
       )}
+    </Card>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Delivery: how each format reaches the buyer                         */
+/* ------------------------------------------------------------------ */
+
+function DeliveryCard({
+  form,
+  setForm,
+  setVariant,
+  locations,
+}: {
+  form: Form;
+  setForm: React.Dispatch<React.SetStateAction<Form | null>>;
+  setVariant: (key: string, patch: Partial<VariantForm>) => void;
+  locations: Location[];
+}) {
+  const used = new Set(form.variants.map((v) => v.option_value.trim().toLowerCase()));
+  const hasDigital = form.variants.some((v) => v.delivery === "digital");
+  const unique = (name: string) => {
+    let candidate = name;
+    for (let n = 2; used.has(candidate.toLowerCase()); n++) candidate = `${name} ${n}`;
+    return candidate;
+  };
+  const addFormat = (name: string, delivery: Delivery) =>
+    setForm((f) =>
+      f ? { ...f, variants: [...f.variants, emptyVariant(locations, unique(name), delivery)] } : f,
+    );
+
+  return (
+    <Card
+      id="delivery"
+      title="Delivery"
+      description="One book, every format: ship the printed ones and sell a digital edition beside them. Each format has its own price above."
+    >
+      <div className="flex flex-col gap-4">
+        {form.variants.map((v, i) => (
+          <div
+            key={v.key}
+            className="border-ui-border-base flex flex-col gap-3 rounded-lg border p-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Text size="small" weight="plus">
+                {v.option_value.trim() || `Format ${i + 1}`}
+              </Text>
+              {v.delivery !== "physical" && !v.digital_file_url ? (
+                <Badge size="2xsmall" color="orange">
+                  No file yet
+                </Badge>
+              ) : null}
+            </div>
+            <Segment
+              label={`How ${v.option_value.trim() || "this format"} is delivered`}
+              value={v.delivery}
+              onChange={(delivery) => setVariant(v.key, { delivery })}
+              options={DELIVERY_OPTIONS}
+            />
+            {v.delivery !== "physical" ? (
+              <DigitalFileUpload
+                url={v.digital_file_url}
+                onChange={(url) => setVariant(v.key, { digital_file_url: url })}
+              />
+            ) : null}
+          </div>
+        ))}
+        <div className="flex flex-wrap gap-2">
+          {!hasDigital ? (
+            <Button
+              size="small"
+              variant="secondary"
+              type="button"
+              onClick={() => addFormat("eBook", "digital")}
+            >
+              <Plus /> Add an eBook edition
+            </Button>
+          ) : null}
+        </div>
+        <Text size="xsmall" className="text-ui-fg-subtle">
+          Digital copies open in the buyer&rsquo;s Digital Products library once
+          paid. Set each new format&rsquo;s price in Formats &amp; pricing.
+        </Text>
+      </div>
     </Card>
   );
 }
