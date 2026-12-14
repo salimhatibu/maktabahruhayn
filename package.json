@@ -9,6 +9,7 @@
     "admin:cf:build": "pnpm --filter @maktabah/admin cf:build",
     "admin:cf:deploy": "pnpm --filter @maktabah/admin cf:deploy",
     "admin:carts:test": "node --no-warnings --test ./apps/admin/scripts/abandoned-carts.test.mjs",
+    "admin:dashboard:test": "node --no-warnings --test ./apps/admin/scripts/dashboard-orders-time.test.mjs",
     "admin:email-editor:test": "node --no-warnings --test ./apps/admin/scripts/email-editor.test.mjs",
     "admin:dev": "pnpm --filter @maktabah/admin dev",
     "build": "pnpm -r build",
@@ -36,7 +37,7 @@
     "router:deploy": "cd apps/router && npx wrangler deploy",
     "storefront:cf:typegen": "pnpm --filter @maktabah/storefront cf:typegen",
     "storefront:dev": "pnpm --filter @maktabah/storefront dev",
-    "test": "pnpm db:verify && pnpm db:test && pnpm html:test && pnpm email:test && pnpm checkout:test && pnpm admin:carts:test && pnpm admin:email-editor:test"
+    "test": "pnpm db:verify && pnpm db:test && pnpm html:test && pnpm email:test && pnpm checkout:test && pnpm admin:carts:test && pnpm admin:dashboard:test && pnpm admin:email-editor:test"
   },
   "pnpm": {
     "overrides": {
