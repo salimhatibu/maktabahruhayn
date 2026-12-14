@@ -211,7 +211,7 @@ export default async function DashboardPage() {
                       <span className="mr-order-no">#{String(o.display_id)}</span>
                       <span className="mr-row-label">
                         {String(o.email)}
-                        <small>{new Date(String(o.created_at)).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}</small>
+                        <small>{new Date(String(o.created_at)).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Nairobi" })}</small>
                       </span>
                       <span className={`mr-pill mr-pill-${tone}`}>{label}</span>
                       <span className="mr-row-amount">
